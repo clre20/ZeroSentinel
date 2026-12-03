@@ -8,7 +8,6 @@ public final class PacketCheckState {
 
     private static final int TELEPORT_RING = 16;
 
-    private int lastHeldSlot = -1;
     /** -1 = 未知、0 = 沒在疾跑、1 = 疾跑中 */
     private int sprinting = -1;
     private final int[] teleportIds = new int[TELEPORT_RING];
@@ -22,19 +21,11 @@ public final class PacketCheckState {
         java.util.Arrays.fill(lastReportNanos, Long.MIN_VALUE / 2);
     }
 
-    /** 客戶端切換手持格 */
+    /**
+     * 客戶端切換手持格。重複送出同一格不判定：MiniHUD、Tweakeroo、Litematica 等合法模組都會這樣做（2026-11-26 回饋分析）。
+     */
     PacketRule onHeldSlot(int slot) {
-        if (PacketRule.invalidSlot(slot)) {
-            return PacketRule.INVALID_SLOT;
-        }
-        boolean dup = slot == lastHeldSlot;
-        lastHeldSlot = slot;
-        return dup ? PacketRule.DUPLICATE_SLOT : null;
-    }
-
-    /** 伺服器設定手持格（之後客戶端可能再送同一格，不算重複） */
-    void onServerHeldSlot() {
-        lastHeldSlot = -1;
+        return PacketRule.invalidSlot(slot) ? PacketRule.INVALID_SLOT : null;
     }
 
     /** 客戶端開始 / 停止疾跑 */

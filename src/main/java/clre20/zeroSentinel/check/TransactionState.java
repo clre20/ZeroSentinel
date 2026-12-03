@@ -19,6 +19,7 @@ public final class TransactionState {
     private long nextSeq;
     private long lastAckSeq = -1;
     private long lastPongNanos;
+    private long lastAckSentNanos;
     private long lastSendNanos = Long.MIN_VALUE / 2;
     private double rttEmaMs = -1;
     private long lastRttMs = -1;
@@ -71,6 +72,7 @@ public final class TransactionState {
             if (wireIds[idx] == wireId && seq > lastAckSeq) {
                 lastAckSeq = seq;
                 lastPongNanos = nowNanos;
+                lastAckSentNanos = sentNanos[idx];
                 long rtt = Math.max(0, (nowNanos - sentNanos[idx]) / 1_000_000L);
                 lastRttMs = rtt;
                 rttEmaMs = rttEmaMs < 0 ? rtt : rttEmaMs * 0.8 + rtt * 0.2;
@@ -129,6 +131,11 @@ public final class TransactionState {
 
     public synchronized long lastSendNanos() {
         return lastSendNanos;
+    }
+
+    /** 最後一個被回應的 PING 的送出時間 */
+    public synchronized long lastAckSentNanos() {
+        return lastAckSentNanos;
     }
 
     public synchronized long lastPongNanos() {

@@ -15,9 +15,14 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
   * 已用 160 多份真實錄製回放驗證，正常玩家 0 誤判。
 * **防崩服與異常封包檢查（實驗中，只通知管理員）**：
   * 防崩服：座標為 NaN 或超出世界、手持格越界、鐵砧名稱 / Tab 補全 / 插件訊息 / 書本 / 告示牌內容超過上限，預設直接取消該封包。
-  * 異常封包：視角超出範圍、重複切換同一手持格、重複送出疾跑狀態、確認不存在的傳送、沒有權限卻回報飛行、非創造模式送出創造物品欄、攻擊或互動自己。
+  * 異常封包：視角超出範圍、重複送出疾跑狀態、確認不存在的傳送、沒有權限卻回報飛行、非創造模式送出創造物品欄、攻擊或互動自己。
   * 目前只建立事件、自動錄製並通知管理員，**不扣信用、不警告、不踢出**；同一規則 10 秒內最多通知一次。
   * 異常封包類預設不檢查基岩版；每條規則都能在 `checks.packets.disabled` 單獨關閉。
+* **Timer 加速檢查（實驗中，只通知管理員）**：
+  * 客戶端每個遊戲 tick 結束都會回報，累計起來的時間不可能比真實時間快；快超過 300 毫秒就判定為加速。
+  * 以 PING 回應作為客戶端時鐘，網路或伺服器停頓後封包一次湧入不會被當成加速；伺服器停頓、進服、切換世界、重生後的寬限時間內不檢查。
+  * 只檢查 1.21.2 以上的 Java 版客戶端；基岩版與經 ViaBackwards 連入的舊版客戶端時間不準，預設略過。
+  * 110 份正式服錄製 0 誤判；模擬 1.1 倍速 5 秒內抓到。
 * **Transaction 同步（PING / PONG）**：
   * 每秒對每位玩家送一次 PING，測量真實延遲（顯示在玩家頁），並確認客戶端何時收到伺服器的權限變更，避免切換飛行 / 創造模式時誤判。
 * **信用點數與分級處罰**：
@@ -143,6 +148,8 @@ java -jar ZeroSentinel-1.1.1.jar test 題庫資料夾
 | `checks.client-report.repeat-kick-minutes` | 踢出後幾分鐘內再犯直接踢 | `30` |
 | `checks.client-report.trust-per-violation` / `trust-per-kick` | 每次違規 / 踢出扣的信用 | `5` / `30` |
 | `checks.client-frozen.enabled` / `kick-after-seconds` | 客戶端卡住時踢出（不扣信用） / 幾秒後踢出 | `true` / `60` |
+| `checks.timer.enabled` / `check-bedrock` / `check-legacy-clients` | Timer 檢查 / 檢查基岩版 / 檢查 1.21.2 以前的客戶端 | `true` / `false` / `false` |
+| `checks.timer.drift-ms` / `alert-interval-seconds` | 容許誤差 / 同一玩家通知間隔 | `300` / `10` |
 | `checks.packets.enabled` / `check-bedrock` / `cancel` | 封包層檢查 / 檢查基岩版 / 取消防崩服封包 | `true` / `false` / `true` |
 | `checks.packets.alert-interval-seconds` / `disabled` | 同一規則通知間隔 / 關閉的規則 | `10` / `[]` |
 | `checks.packets.limits.*` | 名稱、補全、插件訊息、書本、告示牌上限 | `50` / `2048` / `32767` / `100`·`1024`·`32` / `384` |
@@ -174,9 +181,14 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
   * Replayed against 160+ real recordings with zero false positives.
 * **Crash-exploit & bad-packet checks (experimental, alerts only)**:
   * Crash exploits: NaN or out-of-world positions, out-of-range hotbar slots, and oversized anvil names, tab completions, plugin messages, books and signs; these packets are cancelled by default.
-  * Bad packets: out-of-range pitch, re-selecting the same slot, repeated sprint state, confirming a teleport that was never sent, flying without permission, creative inventory actions outside creative, attacking or interacting with yourself.
+  * Bad packets: out-of-range pitch, repeated sprint state, confirming a teleport that was never sent, flying without permission, creative inventory actions outside creative, attacking or interacting with yourself.
   * For now they only create an event, record and alert staff — **no trust loss, warnings or kicks**; each rule alerts at most once per 10 seconds.
   * Bad-packet rules skip Bedrock by default; any rule can be turned off in `checks.packets.disabled`.
+* **Timer check (experimental, alerts only)**:
+  * Every client tick end is counted as 50 ms; the client's clock can never run ahead of real time, so running more than 300 ms ahead is flagged as timer/speed.
+  * PING replies are used as the client clock, so packet bursts after network or server stalls are not mistaken for speed; skipped during stall, join, world-change and respawn grace periods.
+  * Only Java clients 1.21.2+ are checked; Bedrock and older clients joining through ViaBackwards have unreliable tick timing and are skipped by default.
+  * Zero false positives on 110 production recordings; a simulated 1.1× timer is caught within 5 seconds.
 * **Transaction sync (PING / PONG)**:
   * Sends each player a PING every second to measure real latency (shown on the player page) and to know when the client has received ability changes, avoiding false flags when flight or creative mode is toggled.
 * **Trust score & tiered punishments**:

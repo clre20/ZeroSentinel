@@ -36,7 +36,7 @@ import java.util.UUID;
  * 封包層檢查（防崩服與異常封包）＋ transaction 的 PONG 接收與伺服器狀態追蹤。
  * <ul>
  *     <li>接收：LOW 優先度（需要時取消封包）；只解析少數類型，其他封包立即返回。</li>
- *     <li>送出：MONITOR 優先度，只讀取伺服器送出的權限、傳送、手持格。</li>
+ *     <li>送出：MONITOR 優先度，只讀取伺服器送出的權限與傳送。</li>
  *     <li>解析封包後一律把讀取位置還原，不影響錄製與其他插件。</li>
  *     <li>回報經節流後才切回主執行緒，惡意大量送出異常封包也不會塞爆主執行緒。</li>
  * </ul>
@@ -97,7 +97,7 @@ public final class PacketCheckListener {
             return;
         }
         switch (client) {
-            case PONG, PLAYER_POSITION, PLAYER_POSITION_AND_ROTATION, PLAYER_ROTATION, HELD_ITEM_CHANGE,
+            case PONG, CLIENT_TICK_END, PLAYER_POSITION, PLAYER_POSITION_AND_ROTATION, PLAYER_ROTATION, HELD_ITEM_CHANGE,
                  ENTITY_ACTION, TELEPORT_CONFIRM, PLAYER_ABILITIES, CREATIVE_INVENTORY_ACTION, ATTACK,
                  INTERACT_ENTITY, NAME_ITEM, TAB_COMPLETE, PLUGIN_MESSAGE, EDIT_BOOK, UPDATE_SIGN -> {
                 // 需要檢查的類型
@@ -117,10 +117,16 @@ public final class PacketCheckListener {
             if (client == PacketType.Play.Client.PONG) {
                 int id = new WrapperPlayClientPong(event).getId();
                 if (TransactionState.isOurs(id)) {
-                    d.transaction().onPong(id, System.nanoTime());
+                    if (d.transaction().onPong(id, System.nanoTime()) >= 0) {
+                        d.timer().onClock(d.transaction().lastAckSentNanos());
+                    }
                     // 自己送出的 PING 的回應，不需要交給伺服器
                     event.setCancelled(true);
                 }
+                return;
+            }
+            if (client == PacketType.Play.Client.CLIENT_TICK_END) {
+                timer(d, c);
                 return;
             }
             if (!c.isPacketChecksEnabled()) {
@@ -244,6 +250,35 @@ public final class PacketCheckListener {
         }
     }
 
+    /** 1.21.2 起原生支援 CLIENT_TICK_END 的協議版本 */
+    private static final int TICK_END_PROTOCOL = 768;
+
+    private void timer(PlayerData d, ConfigManager c) {
+        if (!c.isTimerEnabled()) {
+            return;
+        }
+        if (d.bedrock() && !c.isTimerBedrock()) {
+            return;
+        }
+        // 舊版客戶端的 tick 結束封包是 ViaBackwards 依移動封包補出來的，時間不準
+        if (!d.bedrock() && d.protocol() > 0 && d.protocol() < TICK_END_PROTOCOL && !c.isTimerLegacy()) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (now < d.exemptUntilNanos() || plugin.getLagMonitor().inGrace(now)) {
+            d.timer().reset();
+            return;
+        }
+        if (d.timer().onTick(now, c.getTimerDriftMs() * 1_000_000L)) {
+            int count = d.timerReport(now, c.getTimerAlertIntervalSeconds() * 1_000_000_000L);
+            if (count > 0) {
+                UUID uuid = d.uuid();
+                String name = d.name();
+                Sync.run(plugin, () -> plugin.getPunishmentManager().timerAlert(uuid, name, count));
+            }
+        }
+    }
+
     private void flag(PacketReceiveEvent event, PlayerData d, PacketRule rule, String detail) {
         ConfigManager c = plugin.getConfigManager();
         if (!rule.crash() && d.bedrock() && !c.isPacketChecksBedrock()) {
@@ -268,8 +303,7 @@ public final class PacketCheckListener {
     private void handleSend(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
         if (type != PacketType.Play.Server.PLAYER_ABILITIES
-                && type != PacketType.Play.Server.PLAYER_POSITION_AND_LOOK
-                && type != PacketType.Play.Server.HELD_ITEM_CHANGE) {
+                && type != PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
             return;
         }
         PlayerData d = data(event.getUser());
@@ -284,10 +318,8 @@ public final class PacketCheckListener {
                 d.transaction().serverAbilities(w.isFlightAllowed(), w.isInCreativeMode());
                 // 緊接著送一個 PING：客戶端回應它，就代表已收到新的權限
                 event.getTasksAfterSend().add(() -> transactions.send(d));
-            } else if (type == PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
-                d.packets().onTeleportSent(new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId());
             } else {
-                d.packets().onServerHeldSlot();
+                d.packets().onTeleportSent(new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId());
             }
         } catch (RuntimeException ignored) {
             // 無法解析時不影響送出

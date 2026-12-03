@@ -57,6 +57,13 @@ public final class ConfigManager {
     private volatile boolean clientFrozenEnabled = true;
     private volatile int clientFrozenKickSeconds = 60;
 
+    // Timer
+    private volatile boolean timerEnabled = true;
+    private volatile boolean timerBedrock = false;
+    private volatile boolean timerLegacy = false;
+    private volatile int timerDriftMs = 300;
+    private volatile int timerAlertIntervalSeconds = 10;
+
     // transaction
     private volatile int transactionIntervalMs = 1000;
 
@@ -146,6 +153,12 @@ public final class ConfigManager {
         clientReportCheckBedrock = cfg.getBoolean("checks.client-report.check-bedrock", false);
         clientFrozenEnabled = cfg.getBoolean("checks.client-frozen.enabled", true);
         clientFrozenKickSeconds = clamp(cfg.getInt("checks.client-frozen.kick-after-seconds", 60), 10, 3600);
+
+        timerEnabled = cfg.getBoolean("checks.timer.enabled", true);
+        timerBedrock = cfg.getBoolean("checks.timer.check-bedrock", false);
+        timerLegacy = cfg.getBoolean("checks.timer.check-legacy-clients", false);
+        timerDriftMs = clamp(cfg.getInt("checks.timer.drift-ms", 300), 50, 5000);
+        timerAlertIntervalSeconds = clamp(cfg.getInt("checks.timer.alert-interval-seconds", 10), 1, 3600);
 
         transactionIntervalMs = clamp(cfg.getInt("transaction.interval-ms", 1000), 200, 10_000);
 
@@ -322,4 +335,9 @@ public final class ConfigManager {
     public int getLimitBookPageChars() { return limitBookPageChars; }
     public int getLimitBookTitle() { return limitBookTitle; }
     public int getLimitSignLine() { return limitSignLine; }
+    public boolean isTimerEnabled() { return timerEnabled; }
+    public boolean isTimerBedrock() { return timerBedrock; }
+    public boolean isTimerLegacy() { return timerLegacy; }
+    public int getTimerDriftMs() { return timerDriftMs; }
+    public int getTimerAlertIntervalSeconds() { return timerAlertIntervalSeconds; }
 }

@@ -152,6 +152,17 @@ public final class PunishmentManager {
                 "count", String.valueOf(count), "detail", detailText, "event", EventId.format(flag.event().id()));
     }
 
+    /** Timer（1.3.0 為 experimental）：只建立事件、錄製並通知管理員。主執行緒呼叫 */
+    public void timerAlert(UUID uuid, String name, int ticks) {
+        EventManager events = plugin.getEventManager();
+        EventManager.FlagResult flag = events.flag(uuid, name, "Timer");
+        if (flag.isNew() && plugin.getServer().getPlayer(uuid) != null) {
+            plugin.getRecordingManager().startForEvent(uuid, flag.event().id());
+        }
+        alert("alerts.timer", "player", name, "ticks", String.valueOf(ticks),
+                "ms", String.valueOf(ticks * 50L), "event", EventId.format(flag.event().id()));
+    }
+
     /** 通知有 zerosentinel.alerts 權限的線上管理員，並寫入後台 */
     public void alert(String key, String... placeholders) {
         if (!config().isAlertsEnabled()) {

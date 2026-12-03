@@ -108,7 +108,6 @@ checks:
     invalid-position: '座標異常（NaN 或超出世界範圍）'
     invalid-rotation: '視角超出範圍'
     invalid-slot: '手持格越界'
-    duplicate-slot: '重複切換同一個手持格'
     duplicate-sprint: '重複送出疾跑狀態'
     invalid-teleport-confirm: '確認了不存在的傳送'
     illegal-flight: '沒有飛行權限卻回報飛行'
@@ -129,6 +128,7 @@ alerts:
   join-denied: '&4[拒絕進服] &f{player} &7信用點數 {trust}，錯誤碼 &f{code}'
   packet: '&e[異常封包] &f{player} &7{check}（{count} 次）{detail} &8{event}'
   packet-detail: '&8[{detail}]'
+  timer: '&e[加速] &f{player} &7遊戲速度比正常快（多出 {ticks} 個 tick，約 {ms} 毫秒）&8{event}'
   frozen: '&6[卡住踢出] &f{player} &7客戶端超過 {seconds} 秒沒有回應（不扣信用） &8{event}'
   paused: '&6[暫停處罰] &f{player} &7{check}，伺服器 TPS {tps} 過低，只記錄不處罰 &8{event}'
 

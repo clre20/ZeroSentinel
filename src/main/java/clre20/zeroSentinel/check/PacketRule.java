@@ -12,7 +12,6 @@ public enum PacketRule {
     INVALID_POSITION("invalid-position", true, false),
     INVALID_ROTATION("invalid-rotation", false, false),
     INVALID_SLOT("invalid-slot", true, true),
-    DUPLICATE_SLOT("duplicate-slot", false, false),
     DUPLICATE_SPRINT("duplicate-sprint", false, false),
     INVALID_TELEPORT_CONFIRM("invalid-teleport-confirm", false, false),
     ILLEGAL_FLIGHT("illegal-flight", false, false),
