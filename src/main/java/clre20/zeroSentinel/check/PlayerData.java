@@ -36,6 +36,11 @@ public final class PlayerData {
     /** 封包檢查狀態（netty 執行緒） */
     private final PacketCheckState packets = new PacketCheckState();
     /** PacketEvents 的 User（只用來送 PING；玩家離線時整個 PlayerData 移除） */
+    /** Timer 檢查（netty 執行緒） */
+    private final TimerState timer = new TimerState();
+    private long timerReportNanos = Long.MIN_VALUE / 2;
+    private int timerPending;
+
     private volatile Object peUser;
     /** 玩家自己的實體 ID */
     private volatile int entityId = Integer.MIN_VALUE;
@@ -96,6 +101,26 @@ public final class PlayerData {
 
     public PacketCheckState packets() {
         return packets;
+    }
+
+    public TimerState timer() {
+        return timer;
+    }
+
+    /** Timer 回報節流（netty 執行緒）：interval 內只回報一次，期間次數累加 */
+    int timerReport(long nowNanos, long intervalNanos) {
+        timerPending++;
+        if (nowNanos - timerReportNanos < intervalNanos) {
+            return 0;
+        }
+        timerReportNanos = nowNanos;
+        int n = timerPending;
+        timerPending = 0;
+        return n;
+    }
+
+    public long exemptUntilNanos() {
+        return exemptUntilNanos;
     }
 
     public Object peUser() {

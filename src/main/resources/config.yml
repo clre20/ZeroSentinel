@@ -84,6 +84,18 @@ checks:
     enabled: true
     kick-after-seconds: 60
 
+  # Timer（加速）：客戶端遊戲速度比正常快。目前只通知管理員，不扣信用、不警告、不踢出
+  timer:
+    enabled: true
+    # 基岩版的 tick 時間由 Geyser 轉換，不準確，預設不檢查
+    check-bedrock: false
+    # 1.21.2 以前的客戶端經 ViaBackwards 連入，tick 時間不準確，預設不檢查
+    check-legacy-clients: false
+    # 容許的時間誤差（毫秒）；越大越不會誤判，但加速要持續越久才會被發現
+    drift-ms: 300
+    # 同一位玩家幾秒內最多通知一次（期間的次數會累加到下一次通知）
+    alert-interval-seconds: 10
+
   # 封包層檢查（防崩服與異常封包）。目前只通知管理員，不扣信用、不警告、不踢出
   packets:
     enabled: true
@@ -93,7 +105,7 @@ checks:
     cancel: true
     # 同一位玩家同一條規則，幾秒內最多通知一次（期間的次數會累加到下一次通知）
     alert-interval-seconds: 10
-    # 要關閉的規則（填規則代號，例如 duplicate-slot）
+    # 要關閉的規則（填規則代號，例如 duplicate-sprint）
     disabled: []
     # 上限（超過就觸發）
     limits:

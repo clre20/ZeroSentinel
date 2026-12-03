@@ -30,10 +30,9 @@ class PacketCheckStateTest {
         PacketCheckState s = new PacketCheckState();
         assertNull(s.onHeldSlot(3));
         assertNull(s.onHeldSlot(4));
-        assertEquals(PacketRule.DUPLICATE_SLOT, s.onHeldSlot(4));
-        s.onServerHeldSlot();
-        assertNull(s.onHeldSlot(4)); // 伺服器設定過手持格後，同一格不算重複
+        assertNull(s.onHeldSlot(4)); // 重複送同一格是合法模組的行為，不判定
         assertEquals(PacketRule.INVALID_SLOT, s.onHeldSlot(42));
+        assertEquals(PacketRule.INVALID_SLOT, s.onHeldSlot(-1));
     }
 
     @Test
@@ -67,11 +66,11 @@ class PacketCheckStateTest {
     void reportThrottle() {
         PacketCheckState s = new PacketCheckState();
         long sec = 1_000_000_000L;
-        assertEquals(1, s.report(PacketRule.DUPLICATE_SLOT, 0, 10 * sec)); // 第一次立即回報
+        assertEquals(1, s.report(PacketRule.DUPLICATE_SPRINT, 0, 10 * sec)); // 第一次立即回報
         for (int i = 1; i <= 50; i++) {
-            assertEquals(0, s.report(PacketRule.DUPLICATE_SLOT, i * sec / 10, 10 * sec));
+            assertEquals(0, s.report(PacketRule.DUPLICATE_SPRINT, i * sec / 10, 10 * sec));
         }
-        assertEquals(51, s.report(PacketRule.DUPLICATE_SLOT, 11 * sec, 10 * sec)); // 累計回報
+        assertEquals(51, s.report(PacketRule.DUPLICATE_SPRINT, 11 * sec, 10 * sec)); // 累計回報
         assertEquals(1, s.report(PacketRule.INVALID_SLOT, 11 * sec, 10 * sec));     // 不同規則各自節流
     }
 }
