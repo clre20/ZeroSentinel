@@ -32,6 +32,7 @@ class DatabaseTest {
         assertFalse(second.isNew());
         assertEquals(first.event().id(), second.event().id());
         assertEquals(2, second.event().violations());
+        Thread.sleep(5); // 確保建立時間不同（同一毫秒內的事件排序不固定）
         EventManager.FlagResult other = events.flag(player, "Steve", "Reach");
         assertTrue(other.isNew());
 

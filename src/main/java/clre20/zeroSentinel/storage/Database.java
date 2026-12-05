@@ -36,7 +36,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * SQLite 資料庫（事件與錯誤碼）。
+ * 資料庫（事件、錯誤碼、信用點數）：SQLite（預設）或 MySQL / MariaDB。
  * <ul>
  *     <li>寫入：只有一條寫入執行緒。資料先放進記憶體佇列，每 flush-seconds 秒或累積 batch-size 筆，
  *     用一個交易＋預先編譯的批次語句一次寫完；同一事件在同一批中多次更新只寫最後一次。</li>
@@ -51,7 +51,12 @@ public final class Database {
     private static final int CLEANUP_BATCH = 1000;
 
 
-    private final Path file;
+    private final StorageConfig cfg;
+    private final boolean mysql;
+    private final String tEvents;
+    private final String tCodes;
+    private final String tTrust;
+    private final String tTrustLog;
     private final Logger logger;
     private final int batchSize;
     private final int flushSeconds;
@@ -79,7 +84,16 @@ public final class Database {
     private volatile boolean closed;
 
     public Database(Path file, Logger logger, int flushSeconds, int batchSize) {
-        this.file = file;
+        this(StorageConfig.sqlite(file), logger, flushSeconds, batchSize);
+    }
+
+    public Database(StorageConfig cfg, Logger logger, int flushSeconds, int batchSize) {
+        this.cfg = cfg.validate();
+        this.mysql = cfg.type() == StorageConfig.Type.MYSQL;
+        this.tEvents = cfg.table("events");
+        this.tCodes = cfg.table("codes");
+        this.tTrust = cfg.table("trust");
+        this.tTrustLog = cfg.table("trust_log");
         this.logger = logger;
         this.flushSeconds = flushSeconds;
         this.batchSize = batchSize;
@@ -99,21 +113,57 @@ public final class Database {
      * 建立連線與資料表（同步等待完成，只在啟動時呼叫一次）。
      */
     public void start() throws Exception {
-        Files.createDirectories(file.getParent());
-        Class.forName("org.sqlite.JDBC");
-        String url = "jdbc:sqlite:" + file.toAbsolutePath();
+        if (mysql) {
+            Class.forName("com.mysql.cj.jdbc.Driver");
+        } else {
+            Files.createDirectories(cfg.sqliteFile().toAbsolutePath().getParent());
+            Class.forName("org.sqlite.JDBC");
+        }
         writer.submit(() -> {
-            writeConn = DriverManager.getConnection(url);
-            applyPragmas(writeConn, true);
+            writeConn = connect(true);
             createSchema(writeConn);
             return null;
         }).get(30, TimeUnit.SECONDS);
         reader.submit(() -> {
-            readConn = DriverManager.getConnection(url);
-            applyPragmas(readConn, false);
+            readConn = connect(false);
             return null;
         }).get(30, TimeUnit.SECONDS);
         writer.scheduleWithFixedDelay(this::flushSafe, flushSeconds, flushSeconds, TimeUnit.SECONDS);
+    }
+
+    public boolean isMysql() {
+        return mysql;
+    }
+
+    private Connection connect(boolean write) throws SQLException {
+        if (mysql) {
+            Connection c = DriverManager.getConnection(cfg.jdbcUrl(), cfg.username(), cfg.password());
+            try (Statement st = c.createStatement()) {
+                st.execute("SET NAMES utf8mb4");
+            }
+            return c;
+        }
+        Connection c = DriverManager.getConnection(cfg.jdbcUrl());
+        applyPragmas(c, write);
+        return c;
+    }
+
+    /** MySQL 連線可能因 wait_timeout 被伺服器關閉：使用前檢查，失效就重新連線（只在寫入執行緒呼叫） */
+    private Connection writeConnection() throws SQLException {
+        if (mysql && (writeConn == null || !writeConn.isValid(2))) {
+            closeQuietly(writeConn);
+            writeConn = connect(true);
+        }
+        return writeConn;
+    }
+
+    /** 同上（只在讀取執行緒呼叫） */
+    private Connection readConnection() throws SQLException {
+        if (mysql && (readConn == null || !readConn.isValid(2))) {
+            closeQuietly(readConn);
+            readConn = connect(false);
+        }
+        return readConn;
     }
 
     private static void applyPragmas(Connection c, boolean write) throws SQLException {
@@ -128,7 +178,63 @@ public final class Database {
         }
     }
 
-    private static void createSchema(Connection c) throws SQLException {
+    private void createSchema(Connection c) throws SQLException {
+        if (mysql) {
+            createMysqlSchema(c);
+        } else {
+            createSqliteSchema(c);
+        }
+    }
+
+    private void createMysqlSchema(Connection c) throws SQLException {
+        String opts = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+        try (Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS " + tEvents + " ("
+                    + "event_id BIGINT NOT NULL PRIMARY KEY,"
+                    + "uuid CHAR(36) NOT NULL,"
+                    + "name VARCHAR(64),"
+                    + "category VARCHAR(64) NOT NULL,"
+                    + "created BIGINT NOT NULL,"
+                    + "last_seen BIGINT NOT NULL,"
+                    + "violations INT NOT NULL,"
+                    + "verdict VARCHAR(16),"
+                    + "verdict_by VARCHAR(64),"
+                    + "verdict_note VARCHAR(255),"
+                    + "verdict_at BIGINT,"
+                    + "recording VARCHAR(255),"
+                    + "trust_deducted INT NOT NULL DEFAULT 0,"
+                    + "INDEX idx_events_uuid (uuid, created),"
+                    + "INDEX idx_events_created (created))" + opts);
+            st.execute("CREATE TABLE IF NOT EXISTS " + tCodes + " ("
+                    + "code VARCHAR(16) NOT NULL PRIMARY KEY,"
+                    + "event_id BIGINT NOT NULL,"
+                    + "uuid CHAR(36) NOT NULL,"
+                    + "created BIGINT NOT NULL,"
+                    + "type VARCHAR(16) NOT NULL,"
+                    + "INDEX idx_codes_event (event_id),"
+                    + "INDEX idx_codes_created (created))" + opts);
+            st.execute("CREATE TABLE IF NOT EXISTS " + tTrust + " ("
+                    + "uuid CHAR(36) NOT NULL PRIMARY KEY,"
+                    + "name VARCHAR(64),"
+                    + "score INT NOT NULL,"
+                    + "daily_gain INT NOT NULL,"
+                    + "gain_day BIGINT NOT NULL,"
+                    + "updated BIGINT NOT NULL,"
+                    + "INDEX idx_trust_name (name))" + opts);
+            st.execute("CREATE TABLE IF NOT EXISTS " + tTrustLog + " ("
+                    + "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+                    + "uuid CHAR(36) NOT NULL,"
+                    + "actor VARCHAR(64) NOT NULL,"
+                    + "delta INT NOT NULL,"
+                    + "score INT NOT NULL,"
+                    + "reason VARCHAR(255),"
+                    + "time BIGINT NOT NULL,"
+                    + "INDEX idx_trust_log_uuid (uuid, time),"
+                    + "INDEX idx_trust_log_time (time))" + opts);
+        }
+    }
+
+    private static void createSqliteSchema(Connection c) throws SQLException {
         try (Statement st = c.createStatement()) {
             st.execute("CREATE TABLE IF NOT EXISTS events ("
                     + "event_id INTEGER PRIMARY KEY,"
@@ -250,7 +356,7 @@ public final class Database {
 
     /** 只在寫入執行緒執行 */
     private void flush() {
-        if (writeConn == null || (dirtyEvents.isEmpty() && pendingCodes.isEmpty()
+        if (writeConn == null && !mysql || (dirtyEvents.isEmpty() && pendingCodes.isEmpty()
                 && dirtyTrust.isEmpty() && pendingTrustLogs.isEmpty())) {
             return;
         }
@@ -280,18 +386,24 @@ public final class Database {
         }
         int drained = events.size() + codes.size() + trusts.size() + logs.size();
         queued.addAndGet(-drained);
+        Connection writeConn;
+        try {
+            writeConn = writeConnection();
+        } catch (SQLException e) {
+            // 連不上：放回佇列，下次再寫
+            logger.log(Level.WARNING, "無法連線到資料庫，" + drained + " 筆資料稍後重試：" + e.getMessage());
+            requeue(events, codes, trusts, logs);
+            return;
+        }
         try {
             writeConn.setAutoCommit(false);
             if (!events.isEmpty()) {
                 try (PreparedStatement ps = writeConn.prepareStatement(
-                        "INSERT INTO events(event_id, uuid, name, category, created, last_seen, violations, "
+                        "INSERT INTO " + tEvents + "(event_id, uuid, name, category, created, last_seen, violations, "
                                 + "verdict, verdict_by, verdict_note, verdict_at, recording, trust_deducted) "
                                 + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                                + "ON CONFLICT(event_id) DO UPDATE SET last_seen=excluded.last_seen, "
-                                + "violations=excluded.violations, verdict=excluded.verdict, "
-                                + "verdict_by=excluded.verdict_by, verdict_note=excluded.verdict_note, "
-                                + "verdict_at=excluded.verdict_at, recording=excluded.recording, "
-                                + "trust_deducted=excluded.trust_deducted")) {
+                                + upsert("event_id", "last_seen", "violations", "verdict", "verdict_by",
+                                "verdict_note", "verdict_at", "recording", "trust_deducted"))) {
                     for (EventRecord e : events.values()) {
                         ps.setLong(1, e.id());
                         ps.setString(2, e.uuid().toString());
@@ -317,7 +429,8 @@ public final class Database {
             }
             if (!codes.isEmpty()) {
                 try (PreparedStatement ps = writeConn.prepareStatement(
-                        "INSERT OR IGNORE INTO codes(code, event_id, uuid, created, type) VALUES(?,?,?,?,?)")) {
+                        (mysql ? "INSERT IGNORE INTO " : "INSERT OR IGNORE INTO ") + tCodes
+                                + "(code, event_id, uuid, created, type) VALUES(?,?,?,?,?)")) {
                     for (CodeRecord c : codes) {
                         ps.setString(1, c.code());
                         ps.setLong(2, c.eventId());
@@ -331,9 +444,8 @@ public final class Database {
             }
             if (!trusts.isEmpty()) {
                 try (PreparedStatement ps = writeConn.prepareStatement(
-                        "INSERT INTO trust(uuid, name, score, daily_gain, gain_day, updated) VALUES(?,?,?,?,?,?) "
-                                + "ON CONFLICT(uuid) DO UPDATE SET name=excluded.name, score=excluded.score, "
-                                + "daily_gain=excluded.daily_gain, gain_day=excluded.gain_day, updated=excluded.updated")) {
+                        "INSERT INTO " + tTrust + "(uuid, name, score, daily_gain, gain_day, updated) VALUES(?,?,?,?,?,?) "
+                                + upsert("uuid", "name", "score", "daily_gain", "gain_day", "updated"))) {
                     for (TrustRecord t : trusts) {
                         ps.setString(1, t.uuid().toString());
                         ps.setString(2, t.name());
@@ -348,7 +460,7 @@ public final class Database {
             }
             if (!logs.isEmpty()) {
                 try (PreparedStatement ps = writeConn.prepareStatement(
-                        "INSERT INTO trust_log(uuid, actor, delta, score, reason, time) VALUES(?,?,?,?,?,?)")) {
+                        "INSERT INTO " + tTrustLog + "(uuid, actor, delta, score, reason, time) VALUES(?,?,?,?,?,?)")) {
                     for (TrustLogEntry t : logs) {
                         ps.setString(1, t.uuid().toString());
                         ps.setString(2, t.actor());
@@ -363,17 +475,70 @@ public final class Database {
             }
             writeConn.commit();
         } catch (SQLException e) {
-            logger.log(Level.WARNING, "批次寫入資料庫失敗（" + drained + " 筆）", e);
             try {
                 writeConn.rollback();
             } catch (SQLException ignored) {
                 // 忽略
+            }
+            if (mysql && isConnectionError(e)) {
+                logger.log(Level.WARNING, "資料庫連線中斷，" + drained + " 筆資料稍後重試：" + e.getMessage());
+                requeue(events, codes, trusts, logs);
+            } else {
+                logger.log(Level.WARNING, "批次寫入資料庫失敗（" + drained + " 筆）", e);
             }
         } finally {
             try {
                 writeConn.setAutoCommit(true);
             } catch (SQLException ignored) {
                 // 忽略
+            }
+        }
+    }
+
+    /** 衝突時更新指定欄位（第一個參數是主鍵，不更新） */
+    private String upsert(String key, String... columns) {
+        StringBuilder sb = new StringBuilder(mysql ? "ON DUPLICATE KEY UPDATE " : "ON CONFLICT(" + key + ") DO UPDATE SET ");
+        for (int i = 0; i < columns.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            String col = columns[i];
+            sb.append(col).append('=').append(mysql ? "VALUES(" + col + ")" : "excluded." + col);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isConnectionError(SQLException e) {
+        String state = e.getSQLState();
+        return e instanceof java.sql.SQLTransientConnectionException
+                || e instanceof java.sql.SQLNonTransientConnectionException
+                || (state != null && state.startsWith("08"));
+    }
+
+    /** 寫入失敗（連線問題）時把資料放回佇列；佇列中已有較新的同一筆資料時保留較新的 */
+    private void requeue(Map<Long, EventRecord> events, List<CodeRecord> codes, List<TrustRecord> trusts,
+                         List<TrustLogEntry> logs) {
+        for (EventRecord e : events.values()) {
+            if (dirtyEvents.putIfAbsent(e.id(), e) == null) {
+                queued.incrementAndGet();
+            }
+        }
+        for (TrustRecord t : trusts) {
+            if (dirtyTrust.putIfAbsent(t.uuid(), t) == null) {
+                queued.incrementAndGet();
+            }
+        }
+        // 錯誤碼與修改紀錄只保留最多 10000 筆，避免資料庫長時間無法連線時記憶體無限增加
+        for (CodeRecord c : codes) {
+            if (pendingCodes.size() < 10_000) {
+                pendingCodes.add(c);
+                queued.incrementAndGet();
+            }
+        }
+        for (TrustLogEntry l : logs) {
+            if (pendingTrustLogs.size() < 10_000) {
+                pendingTrustLogs.add(l);
+                queued.incrementAndGet();
             }
         }
     }
@@ -388,18 +553,15 @@ public final class Database {
             return;
         }
         writer.execute(() -> {
-            if (writeConn == null) {
+            if (writeConn == null && !mysql) {
                 return;
             }
             flushSafe();
             int total = 0;
             try {
-                total += deleteBatched("DELETE FROM codes WHERE code IN (SELECT code FROM codes WHERE created < ? LIMIT "
-                        + CLEANUP_BATCH + ")", cutoffMillis);
-                total += deleteBatched("DELETE FROM events WHERE event_id IN (SELECT event_id FROM events WHERE created < ? LIMIT "
-                        + CLEANUP_BATCH + ")", cutoffMillis);
-                total += deleteBatched("DELETE FROM trust_log WHERE id IN (SELECT id FROM trust_log WHERE time < ? LIMIT "
-                        + CLEANUP_BATCH + ")", cutoffMillis);
+                total += deleteBatched(deleteOld(tCodes, "code", "created"), cutoffMillis);
+                total += deleteBatched(deleteOld(tEvents, "event_id", "created"), cutoffMillis);
+                total += deleteBatched(deleteOld(tTrustLog, "id", "time"), cutoffMillis);
             } catch (SQLException e) {
                 logger.log(Level.WARNING, "清理過期資料失敗", e);
             }
@@ -409,9 +571,17 @@ public final class Database {
         });
     }
 
+    private String deleteOld(String table, String key, String timeColumn) {
+        if (mysql) {
+            return "DELETE FROM " + table + " WHERE " + timeColumn + " < ? LIMIT " + CLEANUP_BATCH;
+        }
+        return "DELETE FROM " + table + " WHERE " + key + " IN (SELECT " + key + " FROM " + table
+                + " WHERE " + timeColumn + " < ? LIMIT " + CLEANUP_BATCH + ")";
+    }
+
     private int deleteBatched(String sql, long cutoff) throws SQLException {
         int total = 0;
-        try (PreparedStatement ps = writeConn.prepareStatement(sql)) {
+        try (PreparedStatement ps = writeConnection().prepareStatement(sql)) {
             while (true) {
                 ps.setLong(1, cutoff);
                 int n = ps.executeUpdate();
@@ -428,7 +598,7 @@ public final class Database {
 
     public CompletableFuture<Optional<EventRecord>> findEvent(long id) {
         return read(() -> {
-            try (PreparedStatement ps = readConn.prepareStatement("SELECT * FROM events WHERE event_id=?")) {
+            try (PreparedStatement ps = readConnection().prepareStatement("SELECT * FROM " + tEvents + " WHERE event_id=?")) {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(readEvent(rs)) : Optional.<EventRecord>empty();
@@ -439,7 +609,7 @@ public final class Database {
 
     public CompletableFuture<Optional<CodeRecord>> findCode(String code) {
         return read(() -> {
-            try (PreparedStatement ps = readConn.prepareStatement("SELECT * FROM codes WHERE code=?")) {
+            try (PreparedStatement ps = readConnection().prepareStatement("SELECT * FROM " + tCodes + " WHERE code=?")) {
                 ps.setString(1, code);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(readCode(rs)) : Optional.<CodeRecord>empty();
@@ -451,8 +621,8 @@ public final class Database {
     public CompletableFuture<List<CodeRecord>> codesForEvent(long eventId) {
         return read(() -> {
             List<CodeRecord> out = new ArrayList<>();
-            try (PreparedStatement ps = readConn.prepareStatement(
-                    "SELECT * FROM codes WHERE event_id=? ORDER BY created LIMIT 500")) {
+            try (PreparedStatement ps = readConnection().prepareStatement(
+                    "SELECT * FROM " + tCodes + " WHERE event_id=? ORDER BY created LIMIT 500")) {
                 ps.setLong(1, eventId);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -467,8 +637,8 @@ public final class Database {
     public CompletableFuture<List<EventRecord>> recentEvents(UUID uuid, int limit) {
         return read(() -> {
             List<EventRecord> out = new ArrayList<>();
-            try (PreparedStatement ps = readConn.prepareStatement(
-                    "SELECT * FROM events WHERE uuid=? ORDER BY created DESC LIMIT ?")) {
+            try (PreparedStatement ps = readConnection().prepareStatement(
+                    "SELECT * FROM " + tEvents + " WHERE uuid=? ORDER BY created DESC LIMIT ?")) {
                 ps.setString(1, uuid.toString());
                 ps.setInt(2, Math.max(1, Math.min(limit, 500)));
                 try (ResultSet rs = ps.executeQuery()) {
@@ -484,8 +654,8 @@ public final class Database {
     public CompletableFuture<List<EventRecord>> unjudgedEvents(UUID uuid, int limit) {
         return read(() -> {
             List<EventRecord> out = new ArrayList<>();
-            try (PreparedStatement ps = readConn.prepareStatement(
-                    "SELECT * FROM events WHERE uuid=? AND verdict IS NULL ORDER BY created DESC LIMIT ?")) {
+            try (PreparedStatement ps = readConnection().prepareStatement(
+                    "SELECT * FROM " + tEvents + " WHERE uuid=? AND verdict IS NULL ORDER BY created DESC LIMIT ?")) {
                 ps.setString(1, uuid.toString());
                 ps.setInt(2, Math.max(1, Math.min(limit, 1000)));
                 try (ResultSet rs = ps.executeQuery()) {
@@ -500,7 +670,7 @@ public final class Database {
 
     public CompletableFuture<Optional<TrustRecord>> findTrust(UUID uuid) {
         return read(() -> {
-            try (PreparedStatement ps = readConn.prepareStatement("SELECT * FROM trust WHERE uuid=?")) {
+            try (PreparedStatement ps = readConnection().prepareStatement("SELECT * FROM " + tTrust + " WHERE uuid=?")) {
                 ps.setString(1, uuid.toString());
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(readTrust(rs)) : Optional.<TrustRecord>empty();
@@ -512,8 +682,9 @@ public final class Database {
     /** 依名稱（不分大小寫）找最近更新的一筆 */
     public CompletableFuture<Optional<TrustRecord>> findTrustByName(String name) {
         return read(() -> {
-            try (PreparedStatement ps = readConn.prepareStatement(
-                    "SELECT * FROM trust WHERE name=? COLLATE NOCASE ORDER BY updated DESC LIMIT 1")) {
+            try (PreparedStatement ps = readConnection().prepareStatement(
+                    "SELECT * FROM " + tTrust + " WHERE name=?" + (mysql ? "" : " COLLATE NOCASE")
+                            + " ORDER BY updated DESC LIMIT 1")) {
                 ps.setString(1, name);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(readTrust(rs)) : Optional.<TrustRecord>empty();
@@ -524,8 +695,8 @@ public final class Database {
 
     public CompletableFuture<Optional<EventRecord>> latestEvent(UUID uuid) {
         return read(() -> {
-            try (PreparedStatement ps = readConn.prepareStatement(
-                    "SELECT * FROM events WHERE uuid=? ORDER BY created DESC LIMIT 1")) {
+            try (PreparedStatement ps = readConnection().prepareStatement(
+                    "SELECT * FROM " + tEvents + " WHERE uuid=? ORDER BY created DESC LIMIT 1")) {
                 ps.setString(1, uuid.toString());
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(readEvent(rs)) : Optional.<EventRecord>empty();
@@ -552,7 +723,7 @@ public final class Database {
         try {
             reader.execute(() -> {
                 try {
-                    if (readConn == null) {
+                    if (readConn == null && !mysql) {
                         throw new SQLException("資料庫尚未開啟");
                     }
                     future.complete(query.get());

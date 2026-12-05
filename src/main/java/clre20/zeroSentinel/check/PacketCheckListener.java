@@ -279,6 +279,9 @@ public final class PacketCheckListener {
         }
     }
 
+    /** 會處罰的規則：每秒最多回報一次，讓連續觸發能盡快累積到踢出 */
+    private static final long PUNISH_REPORT_NANOS = 1_000_000_000L;
+
     private void flag(PacketReceiveEvent event, PlayerData d, PacketRule rule, String detail) {
         ConfigManager c = plugin.getConfigManager();
         if (!rule.crash() && d.bedrock() && !c.isPacketChecksBedrock()) {
@@ -290,11 +293,19 @@ public final class PacketCheckListener {
         if (rule.cancel() && c.isPacketChecksCancel()) {
             event.setCancelled(true);
         }
-        int count = d.packets().report(rule, System.nanoTime(), c.getPacketAlertIntervalSeconds() * 1_000_000_000L);
+        PacketRule.Action action = c.getPacketAction(rule);
+        // 基岩版的封包由 Geyser 產生，觸發多半是轉換問題：封包照樣取消，但只通知不處罰
+        if (d.bedrock()) {
+            action = PacketRule.Action.ALERT;
+        }
+        long interval = action == PacketRule.Action.KICK ? PUNISH_REPORT_NANOS
+                : c.getPacketAlertIntervalSeconds() * 1_000_000_000L;
+        int count = d.packets().report(rule, System.nanoTime(), interval);
         if (count > 0) {
             UUID uuid = d.uuid();
             String name = d.name();
-            Sync.run(plugin, () -> plugin.getPunishmentManager().packetAlert(uuid, name, rule, count, detail));
+            PacketRule.Action a = action;
+            Sync.run(plugin, () -> plugin.getPunishmentManager().packetViolation(uuid, name, rule, a, count, detail));
         }
     }
 

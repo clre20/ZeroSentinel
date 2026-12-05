@@ -27,6 +27,19 @@ storage:
     # 錄製檔保留天數（0 = 不限制）
     retention-days: 30
   database:
+    # 資料庫類型：sqlite（預設，存在插件資料夾的 data.db）或 mysql（也可連 MariaDB）
+    # 多台伺服器共用信用點數與事件時用 mysql。修改後需重新啟動伺服器，/zs reload 不會切換資料庫
+    type: sqlite
+    mysql:
+      host: 127.0.0.1
+      port: 3306
+      database: minecraft
+      username: root
+      password: ''
+      # 連線參數（不允許 allowLoadLocalInfile、allowUrlInLocalInfile、autoDeserialize、allowMultiQueries）
+      parameters: 'useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8'
+      # 資料表名稱前綴（只能英數字與 _），與其他插件共用資料庫時避免撞名
+      table-prefix: 'zs_'
     # 每幾秒批次寫入一次（1～300）
     flush-seconds: 5
     # 累積幾筆就立即寫入（10～10000）
@@ -91,20 +104,52 @@ checks:
     check-bedrock: false
     # 1.21.2 以前的客戶端經 ViaBackwards 連入，tick 時間不準確，預設不檢查
     check-legacy-clients: false
-    # 容許的時間誤差（毫秒）；越大越不會誤判，但加速要持續越久才會被發現
-    drift-ms: 300
+    # 客戶端時間最多可以超前多少毫秒（300～10000）；越大越不會誤判，但加速要持續越久才會被發現
+    # 1.4.0 起取代舊的 drift-ms（舊設定不再讀取，可刪除）
+    max-ahead-ms: 1000
     # 同一位玩家幾秒內最多通知一次（期間的次數會累加到下一次通知）
     alert-interval-seconds: 10
 
-  # 封包層檢查（防崩服與異常封包）。目前只通知管理員，不扣信用、不警告、不踢出
+  # 封包層檢查（防崩服與異常封包）
   packets:
     enabled: true
     # 異常封包類是否也檢查基岩版（防崩服類一律檢查）
     check-bedrock: false
     # 防崩服類（以及非創造模式送創造物品欄、攻擊自己）是否直接取消封包
     cancel: true
-    # 同一位玩家同一條規則，幾秒內最多通知一次（期間的次數會累加到下一次通知）
+    # 只通知（alert）與只警告（warn）的規則：同一位玩家同一條規則幾秒內最多處理一次（期間次數累加）
+    # 會踢出（kick）的規則固定每秒最多處理一次
     alert-interval-seconds: 10
+    # 每條規則觸發後的處理：alert = 只通知管理員；warn = 警告玩家並扣信用（不因次數踢出）；kick = 累積到次數踢出
+    # 基岩版一律只通知（封包由 Geyser 產生），防崩服的封包照樣擋下
+    actions:
+      invalid-position: kick
+      invalid-slot: kick
+      oversized-name: kick
+      oversized-tab-complete: kick
+      oversized-payload: kick
+      oversized-book: kick
+      oversized-sign: kick
+      invalid-rotation: warn
+      invalid-teleport-confirm: warn
+      illegal-flight: warn
+      illegal-creative: warn
+      self-interact: warn
+      # 正式服曾有 1 次原因不明的觸發，先只通知
+      duplicate-sprint: alert
+    # kick 規則
+    crash:
+      # 幾次踢出（會依信用點數調整）
+      kick-after: 3
+      # 超過幾秒沒有再觸發，次數歸零
+      remove-violations-after: 30
+      # 踢出後幾分鐘內重新進服又觸發，直接踢出（0 = 關閉）
+      repeat-kick-minutes: 30
+      trust-per-violation: 10
+      trust-per-kick: 30
+    # warn 規則
+    bad:
+      trust-per-violation: 5
     # 要關閉的規則（填規則代號，例如 duplicate-sprint）
     disabled: []
     # 上限（超過就觸發）

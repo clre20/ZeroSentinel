@@ -30,6 +30,9 @@ public final class PunishmentManager {
         PAUSED_LOW_TPS
     }
 
+    /** 只警告不踢出的檢查使用的次數門檻（不可用 Integer.MAX_VALUE：信用倍率計算會溢位） */
+    static final int NEVER_KICK = 1_000_000;
+
     private final ZeroSentinel plugin;
     /** 各檢查最後一次踢出的時間（毫秒）；離線後仍保留，用來判斷「重新進服後再犯」 */
     private final Map<String, Long> lastKick = new ConcurrentHashMap<>();
@@ -150,6 +153,40 @@ public final class PunishmentManager {
         String detailText = detail == null || detail.isEmpty() ? "" : msg().raw("alerts.packet-detail", "detail", detail);
         alert("alerts.packet", "player", name, "check", msg().raw("checks.packet." + rule.key()),
                 "count", String.valueOf(count), "detail", detailText, "event", EventId.format(flag.event().id()));
+    }
+
+    /**
+     * 封包規則觸發（主執行緒）。ALERT 或玩家已離線時只通知；WARN 警告並扣信用；KICK 累積到次數踢出。
+     */
+    public void packetViolation(UUID uuid, String name, clre20.zeroSentinel.check.PacketRule rule,
+                                clre20.zeroSentinel.check.PacketRule.Action action, int count, String detail) {
+        Player player = plugin.getServer().getPlayer(uuid);
+        clre20.zeroSentinel.check.PlayerData d = plugin.getPlayerDataManager().get(uuid);
+        if (action == clre20.zeroSentinel.check.PacketRule.Action.ALERT || player == null || d == null) {
+            packetAlert(uuid, name, rule, count, detail);
+            return;
+        }
+        ConfigManager c = config();
+        boolean kick = action == clre20.zeroSentinel.check.PacketRule.Action.KICK;
+        int i = rule.ordinal();
+        long now = System.currentTimeMillis();
+        long window = (kick ? c.getPacketCrashRemoveAfterSeconds() : 600) * 1000L;
+        if (now - d.packetVlLastMillis[i] > window) {
+            d.packetVl[i] = 0;
+        }
+        d.packetVl[i] = (int) Math.min(Integer.MAX_VALUE, (long) d.packetVl[i] + Math.max(1, count));
+        d.packetVlLastMillis[i] = now;
+        Outcome outcome;
+        if (kick) {
+            outcome = violation(player, "packet-crash", rule.category(), d.packetVl[i], c.getPacketCrashKickAfter(),
+                    c.getPacketCrashRepeatKickMinutes(), c.getPacketCrashTrustPerViolation(), c.getPacketCrashTrustPerKick());
+        } else {
+            outcome = violation(player, "packet-bad", rule.category(), d.packetVl[i], NEVER_KICK,
+                    0, c.getPacketBadTrustPerViolation(), 0);
+        }
+        if (outcome != Outcome.WARNED && outcome != Outcome.PAUSED_LOW_TPS) {
+            d.packetVl[i] = 0;
+        }
     }
 
     /** Timer（1.3.0 為 experimental）：只建立事件、錄製並通知管理員。主執行緒呼叫 */

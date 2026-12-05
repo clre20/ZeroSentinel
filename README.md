@@ -1,6 +1,6 @@
 # ZeroSentinel
 
-ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊插件，目標是「誤判最低、準確度最高」。目前提供封包錄製回放、事件與錯誤碼系統、信用點數、分級處罰，以及第一個檢查項目「客戶端回報異常」；其餘作弊檢查會在後續版本陸續加入。
+ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊插件，目標是「誤判最低、準確度最高」。目前提供封包錄製回放、事件與錯誤碼系統、信用點數、分級處罰，以及「客戶端回報異常」、防崩服與異常封包、Timer 加速等檢查；其餘作弊檢查會在後續版本陸續加入。
 
 
 > **版本檢查提示**：若伺服器有安裝 [HttpHub](https://github.com/clre20/HttpHub)，本插件自動由 HttpHub 集中處理版本檢查與管理員登入通知，避免各插件自開連線與背景執行緒。
@@ -13,16 +13,18 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
   * 超過 60 秒沒有、**也沒有任何操作**：判定為客戶端卡住，不扣信用、不警告，直接請玩家重新進入。
   * 進服、切換世界、重生後 15 秒內，死亡期間，以及伺服器整體停頓後 5 秒內都不檢查；基岩版預設不檢查。
   * 已用 160 多份真實錄製回放驗證，正常玩家 0 誤判。
-* **防崩服與異常封包檢查（實驗中，只通知管理員）**：
-  * 防崩服：座標為 NaN 或超出世界、手持格越界、鐵砧名稱 / Tab 補全 / 插件訊息 / 書本 / 告示牌內容超過上限，預設直接取消該封包。
-  * 異常封包：視角超出範圍、重複送出疾跑狀態、確認不存在的傳送、沒有權限卻回報飛行、非創造模式送出創造物品欄、攻擊或互動自己。
-  * 目前只建立事件、自動錄製並通知管理員，**不扣信用、不警告、不踢出**；同一規則 10 秒內最多通知一次。
-  * 異常封包類預設不檢查基岩版；每條規則都能在 `checks.packets.disabled` 單獨關閉。
+* **防崩服與異常封包檢查**：
+  * 防崩服：座標為 NaN 或超出世界、手持格越界、鐵砧名稱 / Tab 補全 / 插件訊息 / 書本 / 告示牌內容超過上限。預設直接擋下封包、警告並扣信用，30 秒內累積 3 次踢出。
+  * 異常封包：視角超出範圍、確認不存在的傳送、沒有權限卻回報飛行、非創造模式送出創造物品欄、攻擊或互動自己。預設警告並扣信用，不會因次數踢出。
+  * 重複送出疾跑狀態：只通知管理員。
+  * 每條規則的處理（只通知 / 警告 / 踢出）都能在 `checks.packets.actions` 調整，或在 `checks.packets.disabled` 關閉。
+  * 基岩版一律只通知（封包由 Geyser 產生），防崩服的封包照樣擋下；異常封包類預設不檢查基岩版。
+  * 正式服兩週觀察：所有正常玩家 0 次觸發（只抓到合法模組的規則已在 1.3.0 移除）。
 * **Timer 加速檢查（實驗中，只通知管理員）**：
-  * 客戶端每個遊戲 tick 結束都會回報，累計起來的時間不可能比真實時間快；快超過 300 毫秒就判定為加速。
-  * 以 PING 回應作為客戶端時鐘，網路或伺服器停頓後封包一次湧入不會被當成加速；伺服器停頓、進服、切換世界、重生後的寬限時間內不檢查。
+  * 客戶端每個遊戲 tick 結束都會回報，累計起來的時間不可能比真實時間快；快超過 1 秒就判定為加速。
+  * 以 PING 回應作為客戶端時鐘，網路或伺服器停頓後封包一次湧入不會被當成加速；客戶端卡頓後補跑的 tick 也不會。伺服器停頓、進服、切換世界、重生後的寬限時間內不檢查。
   * 只檢查 1.21.2 以上的 Java 版客戶端；基岩版與經 ViaBackwards 連入的舊版客戶端時間不準，預設略過。
-  * 110 份正式服錄製 0 誤判；模擬 1.1 倍速 5 秒內抓到。
+  * 142 份正式服錄製 0 誤判；模擬 1.33 倍以上的加速 11 秒內全部抓到，1.1 倍速持續約 15 秒以上即可抓到。
 * **Transaction 同步（PING / PONG）**：
   * 每秒對每位玩家送一次 PING，測量真實延遲（顯示在玩家頁），並確認客戶端何時收到伺服器的權限變更，避免切換飛行 / 創造模式時誤判。
 * **信用點數與分級處罰**：
@@ -52,9 +54,11 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
 * **箱子 UI 管理介面**：
   * 玩家列表 → 玩家頁（客戶端協議、是否為基岩版、開始 / 停止錄製、最近事件）→ 事件頁（所有錯誤碼、錄製檔、判定按鈕）。
   * 只接受左鍵，Shift、右鍵、拖曳一律無效；介面帶有 `ZeroSentinelHolder` 簽署，方便其他插件辨識。
-* **資料庫（SQLite）**：
+* **資料庫（SQLite / MySQL / MariaDB）**：
+  * 預設 SQLite；多台伺服器要共用信用點數與事件時可改用 MySQL 或 MariaDB（`storage.database.type: mysql`），資料表可加前綴。
   * 單一寫入執行緒，批次交易寫入；同一事件的大量違規只佔一筆待寫入（髒資料標記）。
-  * 單一讀取執行緒，WAL 模式讀寫互不阻擋；讀取優先使用記憶體快取（LRU）。
+  * 單一讀取執行緒（SQLite 使用 WAL 模式讀寫互不阻擋）；讀取優先使用記憶體快取（LRU）。
+  * MySQL 連線中斷（逾時或資料庫重啟）時自動重新連線，未寫入的資料保留到下次寫入。
   * 過期資料分批清理，不會長時間鎖住資料庫。
 * **基岩版辨識**：
   * 安裝 Floodgate 時透過 Floodgate API 辨識基岩版玩家（不使用名稱前綴判斷）。
@@ -71,7 +75,8 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
 * Java 25
 * [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0 以上（必要）
 * Floodgate（選用，辨識基岩版玩家）
-* SQLite 驅動會由伺服器在第一次啟動時自動下載
+* SQLite 與 MySQL 驅動會由伺服器在第一次啟動時自動下載
+* 使用 MySQL 時：MySQL 5.7 以上或 MariaDB 10.3 以上
 
 ## 指令與權限
 
@@ -137,6 +142,8 @@ java -jar ZeroSentinel-1.1.1.jar test 題庫資料夾
 | `record.manual-max-seconds` | 手動錄製最長秒數 | `300` |
 | `record.max-session-mb` | 單一錄製檔最大未壓縮容量 | `32` |
 | `storage.recordings.max-total-mb` / `retention-days` | 錄製檔總容量上限 / 保留天數 | `2048` / `30` |
+| `storage.database.type` | 資料庫類型 `sqlite` / `mysql`（需重啟） | `sqlite` |
+| `storage.database.mysql.*` | host、port、database、username、password、parameters、table-prefix | `127.0.0.1` / `3306` / `minecraft` / `root` / 空 / … / `zs_` |
 | `storage.database.flush-seconds` / `batch-size` | 資料庫批次寫入間隔 / 累積筆數 | `5` / `500` |
 | `storage.database.cache-size` / `retention-days` | 記憶體快取事件數 / 保留天數 | `2000` / `30` |
 | `events.merge-window-seconds` | 合併為同一事件的時間 | `60` |
@@ -149,8 +156,11 @@ java -jar ZeroSentinel-1.1.1.jar test 題庫資料夾
 | `checks.client-report.trust-per-violation` / `trust-per-kick` | 每次違規 / 踢出扣的信用 | `5` / `30` |
 | `checks.client-frozen.enabled` / `kick-after-seconds` | 客戶端卡住時踢出（不扣信用） / 幾秒後踢出 | `true` / `60` |
 | `checks.timer.enabled` / `check-bedrock` / `check-legacy-clients` | Timer 檢查 / 檢查基岩版 / 檢查 1.21.2 以前的客戶端 | `true` / `false` / `false` |
-| `checks.timer.drift-ms` / `alert-interval-seconds` | 容許誤差 / 同一玩家通知間隔 | `300` / `10` |
+| `checks.timer.max-ahead-ms` / `alert-interval-seconds` | 客戶端最多可超前的時間 / 同一玩家通知間隔 | `1000` / `10` |
 | `checks.packets.enabled` / `check-bedrock` / `cancel` | 封包層檢查 / 檢查基岩版 / 取消防崩服封包 | `true` / `false` / `true` |
+| `checks.packets.actions.<規則>` | 每條規則的處理：`alert` / `warn` / `kick` | 防崩服 `kick`、異常 `warn`、重複疾跑 `alert` |
+| `checks.packets.crash.*` | 踢出次數 / 次數歸零秒數 / 再犯分鐘 / 每次扣分 / 踢出扣分 | `3` / `30` / `30` / `10` / `30` |
+| `checks.packets.bad.trust-per-violation` | 異常封包每次扣分 | `5` |
 | `checks.packets.alert-interval-seconds` / `disabled` | 同一規則通知間隔 / 關閉的規則 | `10` / `[]` |
 | `checks.packets.limits.*` | 名稱、補全、插件訊息、書本、告示牌上限 | `50` / `2048` / `32767` / `100`·`1024`·`32` / `384` |
 | `transaction.interval-ms` | 每位玩家送 PING 的間隔（毫秒） | `1000` |
@@ -179,16 +189,18 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
   * More than 60 seconds without them **and no actions at all** is treated as a frozen client: no trust loss, no warnings, the player is asked to rejoin.
   * Skipped for 15 seconds after join, world change and respawn, while dead, and for 5 seconds after a whole-server stall; Bedrock is skipped by default.
   * Replayed against 160+ real recordings with zero false positives.
-* **Crash-exploit & bad-packet checks (experimental, alerts only)**:
-  * Crash exploits: NaN or out-of-world positions, out-of-range hotbar slots, and oversized anvil names, tab completions, plugin messages, books and signs; these packets are cancelled by default.
-  * Bad packets: out-of-range pitch, repeated sprint state, confirming a teleport that was never sent, flying without permission, creative inventory actions outside creative, attacking or interacting with yourself.
-  * For now they only create an event, record and alert staff — **no trust loss, warnings or kicks**; each rule alerts at most once per 10 seconds.
-  * Bad-packet rules skip Bedrock by default; any rule can be turned off in `checks.packets.disabled`.
+* **Crash-exploit & bad-packet checks**:
+  * Crash exploits: NaN or out-of-world positions, out-of-range hotbar slots, and oversized anvil names, tab completions, plugin messages, books and signs. By default the packet is blocked, the player is warned and loses trust, and 3 hits within 30 seconds kick.
+  * Bad packets: out-of-range pitch, confirming a teleport that was never sent, flying without permission, creative inventory actions outside creative, attacking or interacting with yourself. By default they warn and deduct trust but never kick by count.
+  * Repeated sprint state: alerts staff only.
+  * Each rule's action (alert / warn / kick) is configurable under `checks.packets.actions`, or a rule can be turned off in `checks.packets.disabled`.
+  * Bedrock players are always alert-only (their packets come from Geyser) while crash packets are still blocked; bad-packet rules skip Bedrock by default.
+  * Two weeks of production observation: zero hits from legitimate players (the only rule that caught legitimate mods was removed in 1.3.0).
 * **Timer check (experimental, alerts only)**:
-  * Every client tick end is counted as 50 ms; the client's clock can never run ahead of real time, so running more than 300 ms ahead is flagged as timer/speed.
-  * PING replies are used as the client clock, so packet bursts after network or server stalls are not mistaken for speed; skipped during stall, join, world-change and respawn grace periods.
+  * Every client tick end is counted as 50 ms; the client's clock can never run ahead of real time, so running more than 1 second ahead is flagged as timer/speed.
+  * PING replies are used as the client clock, so packet bursts after network or server stalls, and catch-up ticks after a client freeze, are not mistaken for speed; skipped during stall, join, world-change and respawn grace periods.
   * Only Java clients 1.21.2+ are checked; Bedrock and older clients joining through ViaBackwards have unreliable tick timing and are skipped by default.
-  * Zero false positives on 110 production recordings; a simulated 1.1× timer is caught within 5 seconds.
+  * Zero false positives on 142 production recordings; simulated timers of 1.33× and above are all caught within 11 seconds, and 1.1× is caught after about 15 seconds.
 * **Transaction sync (PING / PONG)**:
   * Sends each player a PING every second to measure real latency (shown on the player page) and to know when the client has received ability changes, avoiding false flags when flight or creative mode is toggled.
 * **Trust score & tiered punishments**:
@@ -218,9 +230,11 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
 * **Chest GUI**:
   * Player list → player page (client protocol, Bedrock flag, start/stop recording, recent events) → event page (all error codes, recording file, verdict buttons).
   * Left-click only; Shift, right-click, and drag do nothing. Inventories carry a `ZeroSentinelHolder` signature for other plugins to identify.
-* **Database (SQLite)**:
+* **Database (SQLite / MySQL / MariaDB)**:
+  * SQLite by default; switch to MySQL or MariaDB (`storage.database.type: mysql`) to share trust scores and events across servers, with an optional table prefix.
   * One writer thread with batched transactions; repeated violations of one event take a single pending write (dirty flag).
-  * One reader thread; WAL mode keeps reads and writes from blocking each other; reads hit an in-memory LRU cache first.
+  * One reader thread (SQLite uses WAL so reads and writes do not block each other); reads hit an in-memory LRU cache first.
+  * MySQL connections are re-established automatically after timeouts or database restarts; unwritten data is kept for the next write.
   * Expired data is deleted in small batches to avoid long locks.
 * **Bedrock detection**:
   * Uses the Floodgate API when installed (never relies on name prefixes).
@@ -237,7 +251,8 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
 * Java 25
 * [PacketEvents](https://modrinth.com/plugin/packetevents) 2.14.0+ (required)
 * Floodgate (optional, for Bedrock detection)
-* The SQLite driver is downloaded automatically by the server on first start
+* The SQLite and MySQL drivers are downloaded automatically by the server on first start
+* For MySQL: MySQL 5.7+ or MariaDB 10.3+
 
 ## Commands & Permissions
 

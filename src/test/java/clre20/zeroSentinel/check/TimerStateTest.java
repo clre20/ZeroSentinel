@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TimerStateTest {
 
     private static final long MS = 1_000_000L;
-    private static final long DRIFT = 300 * MS;
+    private static final long DRIFT = 1000 * MS;
 
     @Test
     void noFloorNoFlag() {
@@ -72,8 +72,36 @@ class TimerStateTest {
                 }
             }
         }
-        assertTrue(flags > 50, "flags " + flags);
-        assertTrue(firstFlagMs < 10_000, "first flag at " + firstFlagMs + " ms");
+        assertTrue(flags > 30, "flags " + flags);
+        assertTrue(firstFlagMs < 20_000, "first flag at " + firstFlagMs + " ms");
+    }
+
+    /** 2026-12-04 UniProDP：客戶端卡 4 秒，恢復時先回應所有 PING（下限跳到最新），再一口氣補跑 tick */
+    @Test
+    void catchUpAfterClientFreezeIsNotSpeed() {
+        TimerState t = new TimerState();
+        long now = 10_000 * MS;
+        for (int i = 0; i < 200; i++) {
+            now += 50 * MS;
+            if (i % 20 == 0) {
+                t.onClock(now - 60 * MS);
+            }
+            assertFalse(t.onTick(now, DRIFT));
+        }
+        long freezeStart = now;
+        now += 4000 * MS; // 卡住 4 秒：沒有 tick、PING 沒回應
+        t.onClock(now - 100 * MS); // 恢復時一次回應所有 PING，最新一個是 100 毫秒前送出的
+        for (int i = 0; i < 10; i++) { // 原版最多補跑 10 個 tick，幾乎同時送達
+            assertFalse(t.onTick(now + i * MS, DRIFT), "catch-up " + i);
+        }
+        for (int i = 0; i < 400; i++) { // 之後恢復正常速度，再加 20% 抖動
+            now += (i % 2 == 0 ? 40 : 60) * MS;
+            if (i % 20 == 0) {
+                t.onClock(now - 60 * MS);
+            }
+            assertFalse(t.onTick(now, DRIFT), "after " + i);
+        }
+        assertTrue(freezeStart > 0);
     }
 
     @Test
@@ -81,8 +109,8 @@ class TimerStateTest {
         TimerState t = new TimerState();
         long now = 10_000 * MS;
         t.onClock(now);
-        for (int i = 0; i < 6; i++) {
-            t.onTick(now, DRIFT); // 300 毫秒內送了 6 個：到第 7 個才會超過
+        for (int i = 0; i < 20; i++) {
+            t.onTick(now, DRIFT); // 同一瞬間送 20 個（1 秒）：第 21 個才會超過
         }
         assertTrue(t.onTick(now, DRIFT));
         t.reset();

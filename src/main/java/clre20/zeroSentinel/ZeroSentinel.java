@@ -65,10 +65,17 @@ public final class ZeroSentinel extends JavaPlugin {
 
         FloodgateHook.init(getLogger());
 
-        database = new Database(getDataFolder().toPath().resolve("data.db"), getLogger(),
-                configManager.getDbFlushSeconds(), configManager.getDbBatchSize());
+        try {
+            database = new Database(configManager.getStorageConfig(), getLogger(),
+                    configManager.getDbFlushSeconds(), configManager.getDbBatchSize());
+        } catch (IllegalArgumentException e) {
+            getLogger().severe("資料庫設定錯誤，插件停用：" + e.getMessage());
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         try {
             database.start();
+            getLogger().info("資料庫：" + (database.isMysql() ? "MySQL / MariaDB" : "SQLite"));
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "無法開啟資料庫，插件停用。", e);
             database.close(5);

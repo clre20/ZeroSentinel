@@ -9,6 +9,7 @@ depend: [packetevents]
 softdepend: [ floodgate, ViaVersion, PMonitor, HttpHub ]
 libraries:
   - org.xerial:sqlite-jdbc:3.54.1.0
+  - com.mysql:mysql-connector-j:9.1.0
 
 commands:
   zerosentinel:

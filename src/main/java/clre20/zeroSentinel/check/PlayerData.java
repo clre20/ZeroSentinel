@@ -36,6 +36,10 @@ public final class PlayerData {
     /** 封包檢查狀態（netty 執行緒） */
     private final PacketCheckState packets = new PacketCheckState();
     /** PacketEvents 的 User（只用來送 PING；玩家離線時整個 PlayerData 移除） */
+    /** 封包規則的違規次數（主執行緒） */
+    public final int[] packetVl = new int[PacketRule.values().length];
+    public final long[] packetVlLastMillis = new long[PacketRule.values().length];
+
     /** Timer 檢查（netty 執行緒） */
     private final TimerState timer = new TimerState();
     private long timerReportNanos = Long.MIN_VALUE / 2;

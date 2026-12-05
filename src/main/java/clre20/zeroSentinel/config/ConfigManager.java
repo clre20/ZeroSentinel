@@ -57,11 +57,13 @@ public final class ConfigManager {
     private volatile boolean clientFrozenEnabled = true;
     private volatile int clientFrozenKickSeconds = 60;
 
+    private volatile clre20.zeroSentinel.storage.StorageConfig storageConfig;
+
     // Timer
     private volatile boolean timerEnabled = true;
     private volatile boolean timerBedrock = false;
     private volatile boolean timerLegacy = false;
-    private volatile int timerDriftMs = 300;
+    private volatile int timerDriftMs = 1000;
     private volatile int timerAlertIntervalSeconds = 10;
 
     // transaction
@@ -74,6 +76,14 @@ public final class ConfigManager {
     private volatile int packetAlertIntervalSeconds = 10;
     private volatile java.util.Set<clre20.zeroSentinel.check.PacketRule> packetRulesDisabled =
             java.util.EnumSet.noneOf(clre20.zeroSentinel.check.PacketRule.class);
+    private volatile java.util.Map<clre20.zeroSentinel.check.PacketRule, clre20.zeroSentinel.check.PacketRule.Action> packetActions =
+            new java.util.EnumMap<>(clre20.zeroSentinel.check.PacketRule.class);
+    private volatile int packetCrashKickAfter = 3;
+    private volatile int packetCrashRemoveAfterSeconds = 30;
+    private volatile int packetCrashRepeatKickMinutes = 30;
+    private volatile int packetCrashTrustPerViolation = 10;
+    private volatile int packetCrashTrustPerKick = 30;
+    private volatile int packetBadTrustPerViolation = 5;
     private volatile int limitNameItem = 50;
     private volatile int limitTabComplete = 2048;
     private volatile int limitPluginMessage = 32767;
@@ -126,6 +136,19 @@ public final class ConfigManager {
         dbBatchSize = clamp(cfg.getInt("storage.database.batch-size", 500), 10, 10_000);
         dbCacheSize = clamp(cfg.getInt("storage.database.cache-size", 2000), 100, 100_000);
         dbRetentionDays = clamp(cfg.getInt("storage.database.retention-days", 30), 0, 3650);
+        String type = cfg.getString("storage.database.type", "sqlite");
+        storageConfig = new clre20.zeroSentinel.storage.StorageConfig(
+                "mysql".equalsIgnoreCase(type) || "mariadb".equalsIgnoreCase(type)
+                        ? clre20.zeroSentinel.storage.StorageConfig.Type.MYSQL
+                        : clre20.zeroSentinel.storage.StorageConfig.Type.SQLITE,
+                plugin.getDataFolder().toPath().resolve("data.db"),
+                cfg.getString("storage.database.mysql.host", "127.0.0.1"),
+                cfg.getInt("storage.database.mysql.port", 3306),
+                cfg.getString("storage.database.mysql.database", "minecraft"),
+                cfg.getString("storage.database.mysql.username", "root"),
+                cfg.getString("storage.database.mysql.password", ""),
+                cfg.getString("storage.database.mysql.parameters", "useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8"),
+                cfg.getString("storage.database.mysql.table-prefix", "zs_"));
 
         mergeWindowSeconds = clamp(cfg.getInt("events.merge-window-seconds", 60), 1, 3600);
 
@@ -157,7 +180,8 @@ public final class ConfigManager {
         timerEnabled = cfg.getBoolean("checks.timer.enabled", true);
         timerBedrock = cfg.getBoolean("checks.timer.check-bedrock", false);
         timerLegacy = cfg.getBoolean("checks.timer.check-legacy-clients", false);
-        timerDriftMs = clamp(cfg.getInt("checks.timer.drift-ms", 300), 50, 5000);
+        // 1.4.0 起改用 max-ahead-ms（舊的 drift-ms: 300 太嚴格，不再讀取）
+        timerDriftMs = clamp(cfg.getInt("checks.timer.max-ahead-ms", 1000), 300, 10_000);
         timerAlertIntervalSeconds = clamp(cfg.getInt("checks.timer.alert-interval-seconds", 10), 1, 3600);
 
         transactionIntervalMs = clamp(cfg.getInt("transaction.interval-ms", 1000), 200, 10_000);
@@ -176,6 +200,19 @@ public final class ConfigManager {
             }
         }
         packetRulesDisabled = disabled;
+        java.util.Map<clre20.zeroSentinel.check.PacketRule, clre20.zeroSentinel.check.PacketRule.Action> actions =
+                new java.util.EnumMap<>(clre20.zeroSentinel.check.PacketRule.class);
+        for (clre20.zeroSentinel.check.PacketRule r : clre20.zeroSentinel.check.PacketRule.values()) {
+            actions.put(r, clre20.zeroSentinel.check.PacketRule.Action.parse(
+                    cfg.getString("checks.packets.actions." + r.key()), r.defaultAction()));
+        }
+        packetActions = actions;
+        packetCrashKickAfter = clamp(cfg.getInt("checks.packets.crash.kick-after", 3), 1, 1000);
+        packetCrashRemoveAfterSeconds = clamp(cfg.getInt("checks.packets.crash.remove-violations-after", 30), 1, 3600);
+        packetCrashRepeatKickMinutes = clamp(cfg.getInt("checks.packets.crash.repeat-kick-minutes", 30), 0, 10_080);
+        packetCrashTrustPerViolation = clamp(cfg.getInt("checks.packets.crash.trust-per-violation", 10), 0, 1000);
+        packetCrashTrustPerKick = clamp(cfg.getInt("checks.packets.crash.trust-per-kick", 30), 0, 1000);
+        packetBadTrustPerViolation = clamp(cfg.getInt("checks.packets.bad.trust-per-violation", 5), 0, 1000);
         limitNameItem = clamp(cfg.getInt("checks.packets.limits.name-item", 50), 1, 32767);
         limitTabComplete = clamp(cfg.getInt("checks.packets.limits.tab-complete", 2048), 1, 32767);
         limitPluginMessage = clamp(cfg.getInt("checks.packets.limits.plugin-message-bytes", 32767), 1, 2_097_152);
@@ -340,4 +377,15 @@ public final class ConfigManager {
     public boolean isTimerLegacy() { return timerLegacy; }
     public int getTimerDriftMs() { return timerDriftMs; }
     public int getTimerAlertIntervalSeconds() { return timerAlertIntervalSeconds; }
+    /** 資料庫連線設定（只在啟動時套用，重載不會切換資料庫） */
+    public clre20.zeroSentinel.storage.StorageConfig getStorageConfig() { return storageConfig; }
+    public clre20.zeroSentinel.check.PacketRule.Action getPacketAction(clre20.zeroSentinel.check.PacketRule r) {
+        return packetActions.getOrDefault(r, r.defaultAction());
+    }
+    public int getPacketCrashKickAfter() { return packetCrashKickAfter; }
+    public int getPacketCrashRemoveAfterSeconds() { return packetCrashRemoveAfterSeconds; }
+    public int getPacketCrashRepeatKickMinutes() { return packetCrashRepeatKickMinutes; }
+    public int getPacketCrashTrustPerViolation() { return packetCrashTrustPerViolation; }
+    public int getPacketCrashTrustPerKick() { return packetCrashTrustPerKick; }
+    public int getPacketBadTrustPerViolation() { return packetBadTrustPerViolation; }
 }
