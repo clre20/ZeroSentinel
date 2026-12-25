@@ -70,6 +70,11 @@ public final class ConfigManager {
     private volatile double bedrockReachMaxDistance = 4.5;
     private volatile int bedrockReachExtraMs = 1000;
 
+    // 移動模擬：世界副本
+    private volatile boolean worldEnabled = true;
+    private volatile int worldMaxChunks = 1089;
+    private volatile int worldSnapshotRadius = 2;
+
     // Hitboxes
     private volatile boolean hitboxesEnabled = true;
     private volatile double hitboxesExpand = 0.1;
@@ -215,6 +220,10 @@ public final class ConfigManager {
         bedrockReachEnabled = cfg.getBoolean("checks.reach.bedrock.enabled", true);
         bedrockReachMaxDistance = Math.max(3.0, Math.min(10.0, cfg.getDouble("checks.reach.bedrock.max-distance", 4.5)));
         bedrockReachExtraMs = clamp(cfg.getInt("checks.reach.bedrock.extra-latency-ms", 1000), 0, 10000);
+
+        worldEnabled = cfg.getBoolean("movement.world.enabled", true);
+        worldMaxChunks = clamp(cfg.getInt("movement.world.max-chunks", 1089), 81, 4225);
+        worldSnapshotRadius = clamp(cfg.getInt("movement.world.snapshot-radius", 2), 0, 4);
 
         hitboxesEnabled = cfg.getBoolean("checks.hitboxes.enabled", true);
         hitboxesExpand = Math.max(0.0, Math.min(1.0, cfg.getDouble("checks.hitboxes.expand", 0.1)));
@@ -463,4 +472,7 @@ public final class ConfigManager {
     public int getPostAlertIntervalSeconds() { return postAlertIntervalSeconds; }
     public int getCombatTransactionIntervalMs() { return combatTransactionIntervalMs; }
     public boolean isHitboxesDebug() { return hitboxesDebug; }
+    public boolean isWorldEnabled() { return worldEnabled; }
+    public int getWorldMaxChunks() { return worldMaxChunks; }
+    public int getWorldSnapshotRadius() { return worldSnapshotRadius; }
 }

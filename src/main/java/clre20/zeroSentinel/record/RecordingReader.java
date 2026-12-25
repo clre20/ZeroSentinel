@@ -61,7 +61,7 @@ public final class RecordingReader implements Closeable {
                 ended = true;
                 return null;
             }
-            if (type > RecordEntry.TYPE_S2C_TRUNCATED) {
+            if (type > RecordEntry.TYPE_META) {
                 throw new IOException("未知的紀錄類型：" + type);
             }
             long delta = readVarLong(in);
@@ -70,7 +70,7 @@ public final class RecordingReader implements Closeable {
             if (size < 0 || size > MAX_PAYLOAD) {
                 throw new IOException("封包長度不合法：" + size);
             }
-            boolean truncated = type >= RecordEntry.TYPE_C2S_TRUNCATED;
+            boolean truncated = type == RecordEntry.TYPE_C2S_TRUNCATED || type == RecordEntry.TYPE_S2C_TRUNCATED;
             byte[] payload;
             if (truncated) {
                 payload = new byte[0];
@@ -79,7 +79,8 @@ public final class RecordingReader implements Closeable {
                 in.readFully(payload);
             }
             timeMicros += delta;
-            int direction = (type & 1) == 1 ? RecordEntry.SERVER_TO_CLIENT : RecordEntry.CLIENT_TO_SERVER;
+            int direction = type == RecordEntry.TYPE_META ? RecordEntry.META
+                    : (type & 1) == 1 ? RecordEntry.SERVER_TO_CLIENT : RecordEntry.CLIENT_TO_SERVER;
             return new RecordEntry(timeMicros, direction, truncated, packetId, size, payload);
         } catch (EOFException e) {
             incomplete = true;

@@ -454,9 +454,14 @@ public final class ZeroSentinelCommand implements TabExecutor {
             msg().send(sender, "debug.disabled");
             return;
         }
+        if (args.length >= 3 && args.length <= 4 && args[1].equalsIgnoreCase("world")) {
+            debugWorld(sender, args);
+            return;
+        }
         if (args.length != 3 || !(args[1].equalsIgnoreCase("flag") || args[1].equalsIgnoreCase("violation"))) {
             msg().send(sender, "help.debug", "label", label);
             msg().send(sender, "help.debug-violation", "label", label);
+            msg().send(sender, "help.debug-world", "label", label);
             return;
         }
         Player target = findPlayer(sender, args[2]);
@@ -484,6 +489,93 @@ public final class ZeroSentinelCommand implements TabExecutor {
                 "event", EventId.format(flag.event().id()), "code", code.display(),
                 "new", msg().raw(flag.isNew() ? "debug.new" : "debug.merged"),
                 "count", String.valueOf(flag.event().violations()));
+    }
+
+    /**
+     * 比對某位玩家的世界副本與伺服器世界（玩家周圍立方體）。
+     * 伺服器方塊在主執行緒讀取，副本在該玩家的網路執行緒讀取（副本只能在那條執行緒存取）。
+     */
+    private void debugWorld(CommandSender sender, String[] args) {
+        Player target = findPlayer(sender, args[2]);
+        if (target == null) {
+            return;
+        }
+        int radius = 6;
+        if (args.length == 4) {
+            try {
+                radius = Math.max(1, Math.min(8, Integer.parseInt(args[3])));
+            } catch (NumberFormatException e) {
+                msg().send(sender, "debug.world-radius");
+                return;
+            }
+        }
+        clre20.zeroSentinel.check.PlayerData d = plugin.getPlayerDataManager().get(target.getUniqueId());
+        var user = com.github.retrooper.packetevents.PacketEvents.getAPI().getPlayerManager().getUser(target);
+        if (d == null || user == null || !clre20.zeroSentinel.world.BlockShapes.loaded()) {
+            msg().send(sender, "record.not-tracked", "player", target.getName());
+            return;
+        }
+        org.bukkit.Location loc = target.getLocation();
+        org.bukkit.World w = target.getWorld();
+        int bx = loc.getBlockX(), by = loc.getBlockY(), bz = loc.getBlockZ();
+        int size = radius * 2 + 1;
+        int minY = w.getMinHeight(), maxY = w.getMaxHeight();
+        int[] server = new int[size * size * size];
+        int i = 0;
+        for (int x = bx - radius; x <= bx + radius; x++) {
+            for (int y = by - radius; y <= by + radius; y++) {
+                for (int z = bz - radius; z <= bz + radius; z++) {
+                    server[i++] = y < minY || y >= maxY || !w.isChunkLoaded(x >> 4, z >> 4) ? -2
+                            : clre20.zeroSentinel.world.BlockShapes.serverStateId(w.getBlockAt(x, y, z).getBlockData());
+                }
+            }
+        }
+        final int r = radius;
+        String name = target.getName();
+        com.github.retrooper.packetevents.netty.channel.ChannelHelper.runInEventLoop(user.getChannel(), () -> {
+            var world = d.worldOrNull();
+            int same = 0, diff = 0, unknown = 0, hidden = 0, k = 0;
+            StringBuilder samples = new StringBuilder();
+            int shown = 0;
+            for (int x = bx - r; x <= bx + r; x++) {
+                for (int y = by - r; y <= by + r; y++) {
+                    for (int z = bz - r; z <= bz + r; z++) {
+                        int sv = server[k++];
+                        if (sv == -2) {
+                            continue;
+                        }
+                        int cv = world == null ? clre20.zeroSentinel.world.ClientWorld.UNKNOWN : world.get(x, y, z);
+                        if (cv == clre20.zeroSentinel.world.ClientWorld.UNKNOWN) {
+                            unknown++;
+                        } else if (cv == sv) {
+                            same++;
+                        } else if (clre20.zeroSentinel.world.BlockShapes.isFullSolid(cv)
+                                && clre20.zeroSentinel.world.BlockShapes.isFullSolid(sv)) {
+                            // 兩邊都是完整實心方塊：伺服器的反礦物透視（anti-xray）送給客戶端的假礦物，碰撞完全相同
+                            hidden++;
+                        } else {
+                            diff++;
+                            if (shown++ < 5) {
+                                samples.append(String.format(" (%d,%d,%d) %s≠%s", x, y, z,
+                                        clre20.zeroSentinel.world.BlockShapes.name(cv), clre20.zeroSentinel.world.BlockShapes.name(sv)));
+                            }
+                        }
+                    }
+                }
+            }
+            int fs = same, fd = diff, fu = unknown, fh = hidden;
+            int chunks = world == null ? 0 : world.columnCount();
+            int pending = world == null ? 0 : world.predictionCount();
+            String mb = world == null ? "0" : String.format("%.2f", world.estimateBytes() / 1048576.0);
+            String sample = samples.toString();
+            clre20.zeroSentinel.util.Sync.run(plugin, () -> {
+                msg().send(sender, "debug.world-result", "player", name, "same", String.valueOf(fs),
+                        "diff", String.valueOf(fd), "unknown", String.valueOf(fu), "hidden", String.valueOf(fh), "pending", String.valueOf(pending), "chunks", String.valueOf(chunks), "mb", mb);
+                if (!sample.isEmpty()) {
+                    msg().send(sender, "debug.world-mismatch", "samples", sample);
+                }
+            });
+        });
     }
 
     // ---------------- versions ----------------
@@ -767,9 +859,13 @@ public final class ZeroSentinelCommand implements TabExecutor {
                     return out;
                 }
                 if (args.length == 2) {
-                    return filter(new ArrayList<>(List.of("flag", "violation")), args[1]);
+                    return filter(new ArrayList<>(List.of("flag", "violation", "world")), args[1]);
                 }
-                if (args.length == 3 && (args[1].equalsIgnoreCase("flag") || args[1].equalsIgnoreCase("violation"))) {
+                if (args.length == 4 && args[1].equalsIgnoreCase("world")) {
+                    return filter(new ArrayList<>(List.of("2", "4", "6", "8")), args[3]);
+                }
+                if (args.length == 3 && (args[1].equalsIgnoreCase("flag") || args[1].equalsIgnoreCase("violation")
+                        || args[1].equalsIgnoreCase("world"))) {
                     return filter(playerNames(), args[2]);
                 }
             }

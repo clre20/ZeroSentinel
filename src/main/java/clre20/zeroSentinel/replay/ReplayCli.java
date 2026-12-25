@@ -73,7 +73,12 @@ public final class ReplayCli {
             long truncated = 0;
             long last = 0;
             RecordEntry e;
+            long meta = 0;
             while ((e = reader.next()) != null) {
+                if (e.direction() == RecordEntry.META) {
+                    meta++;
+                    continue;
+                }
                 count++;
                 if (e.direction() == RecordEntry.CLIENT_TO_SERVER) {
                     c2s++;
@@ -85,6 +90,9 @@ public final class ReplayCli {
             }
             out.printf("封包總數：%d（玩家→伺服器 %d，伺服器→玩家 %d，截斷 %d）%n", count, c2s, count - c2s, truncated);
             out.printf("時間長度：%.3f 秒%n", last / 1_000_000.0);
+            if (meta > 0) {
+                out.printf("附加資料（世界快照等）：%d 筆%n", meta);
+            }
             if (reader.isIncomplete()) {
                 out.println("注意：檔案沒有正常結束（可能是當機），已讀到最後一筆完整紀錄。");
             }

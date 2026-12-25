@@ -62,6 +62,7 @@ public final class ZeroSentinel extends JavaPlugin {
         configManager.load();
         messageManager = new MessageManager(this);
         messageManager.load();
+        clre20.zeroSentinel.world.BlockShapes.load(getLogger());
 
         FloodgateHook.init(getLogger());
 

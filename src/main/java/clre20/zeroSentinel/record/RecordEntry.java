@@ -13,19 +13,27 @@ public record RecordEntry(long timeMicros, int direction, boolean truncated, int
 
     public static final int CLIENT_TO_SERVER = 0;
     public static final int SERVER_TO_CLIENT = 1;
+    /** 插件自己寫入的附加資料（packetId 是資料種類，例如 {@link #META_WORLD_SNAPSHOT}） */
+    public static final int META = 2;
+    /** 附加資料：玩家周圍的世界快照（見 clre20.zeroSentinel.world.WorldSnapshot） */
+    public static final int META_WORLD_SNAPSHOT = 1;
 
     /** 檔案內的類型位元組 */
     static final int TYPE_C2S = 0;
     static final int TYPE_S2C = 1;
     static final int TYPE_C2S_TRUNCATED = 2;
     static final int TYPE_S2C_TRUNCATED = 3;
+    static final int TYPE_META = 4;
     static final int TYPE_END = 0xFF;
 
     static int type(int direction, boolean truncated) {
+        if (direction == META) {
+            return TYPE_META;
+        }
         return (direction == SERVER_TO_CLIENT ? 1 : 0) + (truncated ? 2 : 0);
     }
 
     public String directionName() {
-        return direction == CLIENT_TO_SERVER ? "C2S" : "S2C";
+        return direction == CLIENT_TO_SERVER ? "C2S" : direction == META ? "META" : "S2C";
     }
 }

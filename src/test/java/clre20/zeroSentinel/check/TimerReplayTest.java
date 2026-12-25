@@ -50,6 +50,9 @@ class TimerReplayTest {
             RecordEntry e;
             while ((e = reader.next()) != null) {
                 long t = 1_000_000_000_000L + e.timeMicros() * 1000L;
+                if (e.direction() == RecordEntry.META) {
+                    continue;
+                }
                 PacketSide side = e.direction() == RecordEntry.CLIENT_TO_SERVER ? PacketSide.CLIENT : PacketSide.SERVER;
                 PacketTypeCommon type = PacketType.getById(side, ConnectionState.PLAY, ClientVersion.V_26_3, e.packetId());
                 if (type == PacketType.Play.Server.PING && e.payload() != null && e.payload().length >= 4) {

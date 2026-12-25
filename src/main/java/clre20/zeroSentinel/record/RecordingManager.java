@@ -290,7 +290,43 @@ public final class RecordingManager {
             return new RecordingSession(io, plugin.getLogger(), file, header, base, endNanos,
                     config.getMaxSessionBytes(), this::finished);
         });
-        return session == null ? StartResult.ALREADY_RECORDING : StartResult.STARTED;
+        if (session == null) {
+            return StartResult.ALREADY_RECORDING;
+        }
+        scheduleSnapshot(uuid, t);
+        return StartResult.STARTED;
+    }
+
+    /**
+     * 世界快照：在該玩家的網路執行緒（世界副本只能在那裡讀）把周圍的方塊寫進這次錄製。主執行緒呼叫。
+     */
+    private void scheduleSnapshot(UUID uuid, Tracked t) {
+        var c = plugin.getConfigManager();
+        int radius = c.getWorldSnapshotRadius();
+        if (radius <= 0 || !c.isWorldEnabled() || !clre20.zeroSentinel.world.BlockShapes.loaded()) {
+            return;
+        }
+        org.bukkit.entity.Player player = plugin.getServer().getPlayer(uuid);
+        clre20.zeroSentinel.check.PlayerData d = plugin.getPlayerDataManager().get(uuid);
+        if (player == null || d == null) {
+            return;
+        }
+        var user = com.github.retrooper.packetevents.PacketEvents.getAPI().getPlayerManager().getUser(player);
+        if (user == null || user.getChannel() == null) {
+            return;
+        }
+        org.bukkit.Location loc = player.getLocation();
+        int cx = loc.getBlockX() >> 4, cz = loc.getBlockZ() >> 4, sy = loc.getBlockY() >> 4;
+        com.github.retrooper.packetevents.netty.channel.ChannelHelper.runInEventLoop(user.getChannel(), () -> {
+            var world = d.worldOrNull();
+            if (world == null) {
+                return;
+            }
+            byte[] snap = clre20.zeroSentinel.world.WorldSnapshot.encode(world, cx, cz, radius, sy - 2, 5);
+            if (snap != null) {
+                t.recorder().recordMeta(System.nanoTime(), RecordEntry.META_WORLD_SNAPSHOT, snap);
+            }
+        });
     }
 
     /** I/O 執行緒 */

@@ -47,7 +47,10 @@ class TransactionTimeoutReplayTest {
                 RecordEntry e;
                 while ((e = reader.next()) != null) {
                     long t = e.timeMicros();
-                    PacketSide side = e.direction() == RecordEntry.CLIENT_TO_SERVER ? PacketSide.CLIENT : PacketSide.SERVER;
+                    if (e.direction() == RecordEntry.META) {
+                    continue;
+                }
+                PacketSide side = e.direction() == RecordEntry.CLIENT_TO_SERVER ? PacketSide.CLIENT : PacketSide.SERVER;
                     PacketTypeCommon type = PacketType.getById(side, ConnectionState.PLAY, ClientVersion.V_26_3, e.packetId());
                     if (type == PacketType.Play.Server.PING && e.payload() != null && e.payload().length >= 4) {
                         pending.add(new long[]{ByteBuffer.wrap(e.payload()).getInt(), t});

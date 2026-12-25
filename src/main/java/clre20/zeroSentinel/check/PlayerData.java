@@ -96,6 +96,21 @@ public final class PlayerData {
         return scratchBoxes;
     }
 
+    /** 世界副本（netty 執行緒；第一次用到時建立，離線隨 PlayerData 釋放） */
+    private clre20.zeroSentinel.world.ClientWorld world;
+
+    public clre20.zeroSentinel.world.ClientWorld world(int maxChunks) {
+        if (world == null) {
+            world = new clre20.zeroSentinel.world.ClientWorld(maxChunks);
+        }
+        return world;
+    }
+
+    /** 可能還沒建立（null） */
+    public clre20.zeroSentinel.world.ClientWorld worldOrNull() {
+        return world;
+    }
+
     /** 最後一次攻擊的時間（網路執行緒寫入、transaction 執行緒讀取） */
     private volatile long lastAttackNanos = Long.MIN_VALUE / 2;
 

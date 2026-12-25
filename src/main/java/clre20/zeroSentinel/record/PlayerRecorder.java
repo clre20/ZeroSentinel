@@ -47,6 +47,14 @@ public final class PlayerRecorder {
         }
     }
 
+    /** 寫入附加資料到目前的錄製（沒有在錄製時忽略；不進環形緩衝區） */
+    public synchronized void recordMeta(long nanos, int kind, byte[] data) {
+        RecordingSession s = session;
+        if (s != null && !s.isFinished()) {
+            s.appendMeta(nanos, kind, data);
+        }
+    }
+
     /**
      * 開始錄製：先寫入緩衝區中 minNanos 之後的內容，之後的封包也會持續寫入。
      *

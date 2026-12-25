@@ -101,6 +101,11 @@ public final class RecordingSession {
         appendInternal(nanos, direction, truncated, packetId, size, payload, null, truncated ? 0 : payload.length);
     }
 
+    /** 附加資料（世界快照等）；呼叫端需持有 PlayerRecorder 的鎖 */
+    void appendMeta(long nanos, int kind, byte[] data) {
+        appendInternal(nanos, RecordEntry.META, false, kind, data.length, data, null, data.length);
+    }
+
     /** 由封包來源直接加入紀錄（不另外配置陣列） */
     void append(long nanos, int direction, boolean truncated, int packetId, int size, PacketRing.ByteSource source) {
         appendInternal(nanos, direction, truncated, packetId, size, null, source, truncated ? 0 : size);

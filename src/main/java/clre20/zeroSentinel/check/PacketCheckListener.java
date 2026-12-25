@@ -110,7 +110,8 @@ public final class PacketCheckListener {
             case PONG, CLIENT_TICK_END, PLAYER_POSITION, PLAYER_POSITION_AND_ROTATION, PLAYER_ROTATION, HELD_ITEM_CHANGE,
                  ENTITY_ACTION, TELEPORT_CONFIRM, PLAYER_ABILITIES, CREATIVE_INVENTORY_ACTION, ATTACK,
                  INTERACT_ENTITY, NAME_ITEM, TAB_COMPLETE, PLUGIN_MESSAGE, EDIT_BOOK, UPDATE_SIGN,
-                 PLAYER_FLYING, VEHICLE_MOVE, ANIMATION, PUNCH, PLAYER_DIGGING, USE_ITEM, PLAYER_INPUT -> {
+                 PLAYER_FLYING, VEHICLE_MOVE, ANIMATION, PUNCH, PLAYER_DIGGING, USE_ITEM, PLAYER_INPUT,
+                 PLAYER_BLOCK_PLACEMENT -> {
                 // 需要檢查的類型
             }
             default -> {
@@ -143,6 +144,9 @@ public final class PacketCheckListener {
                 hitboxes(d, c, now);
                 d.combat().onTickEnd(now);
                 return;
+            }
+            if (client == PacketType.Play.Client.PLAYER_DIGGING || client == PacketType.Play.Client.PLAYER_BLOCK_PLACEMENT) {
+                predictBlocks(event, client, d, buf, readerIndex);
             }
             combat(event, client, d, c, buf, readerIndex);
             if (!c.isPacketChecksEnabled()) {
@@ -561,12 +565,11 @@ public final class PacketCheckListener {
 
     private void handleSend0(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
-        boolean entity = ENTITY_PACKETS.contains(type);
-        if (!entity && type != PacketType.Play.Server.PLAYER_ABILITIES
+        var c = plugin.getConfigManager();
+        boolean entity = ENTITY_PACKETS.contains(type) && c.isReachEnabled();
+        boolean world = WORLD_PACKETS.contains(type) && c.isWorldEnabled() && clre20.zeroSentinel.world.BlockShapes.loaded();
+        if (!entity && !world && type != PacketType.Play.Server.PLAYER_ABILITIES
                 && type != PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
-            return;
-        }
-        if (entity && !plugin.getConfigManager().isReachEnabled()) {
             return;
         }
         PlayerData d = data(event.getUser());
@@ -576,8 +579,16 @@ public final class PacketCheckListener {
         Object buf = event.getByteBuf();
         int readerIndex = buf != null ? ByteBufHelper.readerIndex(buf) : 0;
         try {
-            if (entity) {
-                trackEntity(event, (PacketType.Play.Server) type, d);
+            if (entity || world) {
+                if (world) {
+                    trackWorld(event, (PacketType.Play.Server) type, d);
+                    if (buf != null) {
+                        ByteBufHelper.readerIndex(buf, readerIndex);
+                    }
+                }
+                if (entity) {
+                    trackEntity(event, (PacketType.Play.Server) type, d);
+                }
             } else if (type == PacketType.Play.Server.PLAYER_ABILITIES) {
                 WrapperPlayServerPlayerAbilities w = new WrapperPlayServerPlayerAbilities(event);
                 d.transaction().serverAbilities(w.isFlightAllowed(), w.isInCreativeMode());
@@ -595,6 +606,73 @@ public final class PacketCheckListener {
                 ByteBufHelper.readerIndex(buf, readerIndex);
             }
         }
+    }
+
+    private static final java.util.Set<PacketTypeCommon> WORLD_PACKETS = java.util.Set.of(
+            PacketType.Play.Server.CHUNK_DATA,
+            PacketType.Play.Server.UNLOAD_CHUNK,
+            PacketType.Play.Server.BLOCK_CHANGE,
+            PacketType.Play.Server.MULTI_BLOCK_CHANGE,
+            PacketType.Play.Server.ACKNOWLEDGE_BLOCK_CHANGES,
+            PacketType.Play.Server.RESPAWN,
+            PacketType.Play.Server.JOIN_GAME);
+
+    /** 世界副本（只在該玩家的 netty 執行緒）：區塊載入 / 卸載、方塊變更、重生換維度 */
+    private void trackWorld(PacketSendEvent event, PacketType.Play.Server type, PlayerData d) {
+        var world = d.world(plugin.getConfigManager().getWorldMaxChunks());
+        switch (type) {
+            case CHUNK_DATA -> {
+                var column = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData(event).getColumn();
+                world.load(column.getX(), column.getZ(), column.getChunks(), event.getUser().getMinWorldHeight());
+            }
+            case UNLOAD_CHUNK -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUnloadChunk(event);
+                world.unload(w.getChunkX(), w.getChunkZ());
+            }
+            case BLOCK_CHANGE -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange(event);
+                var p = w.getBlockPosition();
+                world.set(p.getX(), p.getY(), p.getZ(), w.getBlockId());
+            }
+            case MULTI_BLOCK_CHANGE -> {
+                for (var b : new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange(event).getBlocks()) {
+                    world.set(b.getX(), b.getY(), b.getZ(), b.getBlockId());
+                }
+            }
+            case ACKNOWLEDGE_BLOCK_CHANGES -> world.acknowledge(
+                    new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerAcknowledgeBlockChanges(event).getSequence());
+            case RESPAWN, JOIN_GAME -> world.clear();
+            default -> {
+                // 不會到這裡
+            }
+        }
+    }
+
+    /** 玩家挖 / 放方塊：客戶端會先預測，記下未確認的位置（世界副本） */
+    private void predictBlocks(PacketReceiveEvent event, PacketType.Play.Client client, PlayerData d, Object buf, int readerIndex) {
+        var c = plugin.getConfigManager();
+        if (!c.isWorldEnabled() || !clre20.zeroSentinel.world.BlockShapes.loaded()) {
+            return;
+        }
+        var world = d.world(c.getWorldMaxChunks());
+        if (client == PacketType.Play.Client.PLAYER_DIGGING) {
+            var w = new com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerDigging(event);
+            var a = w.getAction();
+            if (a == com.github.retrooper.packetevents.protocol.player.DiggingAction.START_DIGGING
+                    || a == com.github.retrooper.packetevents.protocol.player.DiggingAction.FINISHED_DIGGING) {
+                var p = w.getBlockPosition();
+                world.predict(p.getX(), p.getY(), p.getZ(), w.getSequence());
+            }
+        } else {
+            var w = new com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerBlockPlacement(event);
+            var p = w.getBlockPosition();
+            var f = w.getFace();
+            world.predict(p.getX(), p.getY(), p.getZ(), w.getSequence());
+            if (f != null) {
+                world.predict(p.getX() + f.getModX(), p.getY() + f.getModY(), p.getZ() + f.getModZ(), w.getSequence());
+            }
+        }
+        ByteBufHelper.readerIndex(buf, readerIndex);
     }
 
     private static final java.util.Set<PacketTypeCommon> ENTITY_PACKETS = java.util.Set.of(
