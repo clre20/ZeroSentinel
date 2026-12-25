@@ -29,6 +29,7 @@ help:
   reload: '&f/{label} reload &7- 重新載入設定'
   version: '&f/{label} version &7- 檢查更新'
   versions: '&f/{label} versions &7- 統計線上玩家使用的版本'
+  perf: '&f/{label} perf [reset] &7- 查看各段封包處理的耗時（reset 歸零重新統計）'
   trust: '&f/{label} trust &7- 查看自己的信用點數'
   trust-admin: '&f/{label} trust <玩家> [set|add|take <數值> [原因]] &7- 查看或修改玩家的信用點數'
 
@@ -138,12 +139,18 @@ checks:
 # 給有 zerosentinel.alerts 權限的管理員
 alerts:
   violation: '&c[警告] &f{player} &7{check}（{count}/{max}）信用 &f{trust} &8{event}'
+  violation-warn-only: '&c[警告] &f{player} &7{check}（第 {count} 次）信用 &f{trust} &8{event}'
   kicked: '&4[踢出] &f{player} &7{check}，信用 &f{trust} &8{event}'
   kicked-repeat: '&4[踢出] &f{player} &7{check}（踢出後再犯），信用 &f{trust} &8{event}'
   kicked-trust: '&4[踢出] &f{player} &7信用點數過低（{trust}） &8{event}'
   join-denied: '&4[拒絕進服] &f{player} &7信用點數 {trust}，錯誤碼 &f{code}'
   packet: '&e[異常封包] &f{player} &7{check}（{count} 次）{detail} &8{event}'
   packet-detail: '&8[{detail}]'
+  reach: '&e[攻擊距離] &f{player} &7攻擊距離超過上限（{count} 次，最遠 {distance} 格）&8{event}'
+  reach-bedrock: '&e[攻擊距離·基岩版] &f{player} &7攻擊距離超過上限（{count} 次，最遠 {distance} 格）&8{event}'
+  hitboxes: '&e[攻擊視線] &f{player} &7攻擊時視線沒有對到目標（{count} 次）&8{event}'
+  packet-order: '&e[封包順序] &f{player} &7操作封包的順序不符合原版客戶端（{count} 次，{packet}）&8{event}'
+  transaction-timeout: '&e[PING 未回應] &f{player} &7已 {seconds} 秒沒有回應伺服器的 PING，但仍在正常送出遊戲封包（可能在躲避加速檢查）&8{event}'
   timer: '&e[加速] &f{player} &7遊戲速度比正常快（多出 {ticks} 個 tick，約 {ms} 毫秒）&8{event}'
   frozen: '&6[卡住踢出] &f{player} &7客戶端超過 {seconds} 秒沒有回應（不扣信用） &8{event}'
   paused: '&6[暫停處罰] &f{player} &7{check}，伺服器 TPS {tps} 過低，只記錄不處罰 &8{event}'
@@ -242,3 +249,17 @@ gui:
     cheat-lore:
       - '&7確認作弊時使用'
       - '&e左鍵判定'
+
+perf:
+  header: '&b封包處理耗時 &7（統計 {seconds} 秒，線上 {players} 人；耗時為抽樣平均）'
+  line: '&f{section}&7：{calls} 次（{rate}/秒），平均 &f{avg} µs&7，最高 {max} µs，約佔 1 核心 &f{cpu}%'
+  total: '&7合計約佔 1 核心 &f{cpu}%&7（都在網路執行緒，不佔主執行緒）'
+  reset: '&a已歸零，重新開始統計。'
+  disabled: '&e耗時統計已在 config.yml 的 perf.enabled 關閉。'
+  section:
+    record-in: '錄製（收）'
+    record-out: '錄製（送）'
+    client-report: '客戶端回報'
+    check-in: '封包檢查（收，含 Timer）'
+    check-out: '封包檢查（送）'
+    transaction: '送出 PING'

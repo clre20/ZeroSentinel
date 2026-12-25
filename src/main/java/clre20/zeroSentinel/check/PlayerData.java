@@ -36,6 +36,81 @@ public final class PlayerData {
     /** 封包檢查狀態（netty 執行緒） */
     private final PacketCheckState packets = new PacketCheckState();
     /** PacketEvents 的 User（只用來送 PING；玩家離線時整個 PlayerData 移除） */
+    /** Reach：客戶端看得到的實體（netty 執行緒） */
+    private final clre20.zeroSentinel.check.reach.EntityTracker entities = new clre20.zeroSentinel.check.reach.EntityTracker();
+    private double reportedX, reportedY, reportedZ;
+    private boolean hasReportedPosition;
+    private long reportedPositionNanos;
+    private long lastTeleportSentNanos = Long.MIN_VALUE / 2;
+    private final clre20.zeroSentinel.check.reach.CombatState combat = new clre20.zeroSentinel.check.reach.CombatState();
+    final AlertThrottle reachAlerts = new AlertThrottle();
+    final AlertThrottle bedrockReachAlerts = new AlertThrottle();
+    final AlertThrottle hitboxAlerts = new AlertThrottle();
+    final AlertThrottle postAlerts = new AlertThrottle();
+
+    public clre20.zeroSentinel.check.reach.EntityTracker entities() {
+        return entities;
+    }
+
+    void setReportedPosition(double x, double y, double z) {
+        reportedX = x;
+        reportedY = y;
+        reportedZ = z;
+        hasReportedPosition = true;
+        reportedPositionNanos = System.nanoTime();
+        combat.onPosition(x, y, z);
+    }
+
+    boolean hasReportedPosition() {
+        return hasReportedPosition;
+    }
+
+    long reportedPositionNanos() {
+        return reportedPositionNanos;
+    }
+
+    double reportedX() {
+        return reportedX;
+    }
+
+    double reportedY() {
+        return reportedY;
+    }
+
+    double reportedZ() {
+        return reportedZ;
+    }
+
+    long lastTeleportSentNanos() {
+        return lastTeleportSentNanos;
+    }
+
+    void setLastTeleportSentNanos(long t) {
+        lastTeleportSentNanos = t;
+    }
+
+    /** Reach 判定用的暫存碰撞箱（Hitboxes 關閉或基岩版時） */
+    private final double[] scratchBoxes = new double[clre20.zeroSentinel.check.reach.EntityTracker.MAX_BOXES * 6];
+
+    double[] scratchBoxes() {
+        return scratchBoxes;
+    }
+
+    /** 最後一次攻擊的時間（網路執行緒寫入、transaction 執行緒讀取） */
+    private volatile long lastAttackNanos = Long.MIN_VALUE / 2;
+
+    long lastAttackNanos() {
+        return lastAttackNanos;
+    }
+
+    void markAttack(long nowNanos) {
+        lastAttackNanos = nowNanos;
+    }
+
+    public clre20.zeroSentinel.check.reach.CombatState combat() {
+        return combat;
+    }
+
     /** 封包規則的違規次數（主執行緒） */
     public final int[] packetVl = new int[PacketRule.values().length];
     public final long[] packetVlLastMillis = new long[PacketRule.values().length];
@@ -123,6 +198,23 @@ public final class PlayerData {
         return n;
     }
 
+    private long ttReportNanos = Long.MIN_VALUE / 2;
+    /** PING 未回應期間連續收到的 tick 數（netty 執行緒） */
+    int ttTicksOver;
+    private int ttPending;
+
+    /** PING 未回應的回報節流（netty 執行緒） */
+    int transactionTimeoutReport(long nowNanos, long intervalNanos) {
+        ttPending++;
+        if (nowNanos - ttReportNanos < intervalNanos) {
+            return 0;
+        }
+        ttReportNanos = nowNanos;
+        int n = ttPending;
+        ttPending = 0;
+        return n;
+    }
+
     public long exemptUntilNanos() {
         return exemptUntilNanos;
     }
@@ -141,6 +233,7 @@ public final class PlayerData {
 
     public void setEntityId(int id) {
         this.entityId = id;
+        entities.setSelf(id);
     }
 
     public void exemptFor(long nowNanos, long graceNanos) {

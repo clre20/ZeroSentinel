@@ -97,6 +97,57 @@ checks:
     enabled: true
     kick-after-seconds: 60
 
+  # Reach（攻擊距離）：攻擊者眼睛到目標碰撞箱的最短距離超過上限。目前只通知管理員，不扣信用、不警告、不踢出
+  # 會考慮客戶端可能看到的所有目標位置（含移動插值與延遲），無法確定時一律不判定；基岩版不檢查
+  reach:
+    enabled: true
+    # 1.21.2 以前的客戶端經 ViaBackwards 連入，預設不檢查
+    check-legacy-clients: false
+    # 距離上限（格，3.0～10.0）。原版是 3.0，另外保留 0.1 給座標精度
+    max-distance: 3.1
+    # 目標碰撞箱向外放寬（格，0～1）
+    hitbox-expand: 0.0
+    # 同一位玩家幾秒內最多通知一次（期間的次數與最遠距離會累計到下一次通知）
+    alert-interval-seconds: 10
+    # 戰鬥中（10 秒內攻擊過）的 PING 間隔（毫秒，50～1000）。越短越能確定客戶端看到的目標位置，可判定的攻擊越多
+    combat-transaction-interval-ms: 100
+    # 基岩版（Geyser）：觸控與實體顯示方式不同，用較寬鬆的上限，只通知
+    bedrock:
+      enabled: true
+      # 距離上限（格，3.0～10.0）
+      max-distance: 4.5
+      # Geyser 轉換 PING 的時間差，再往前放寬多少毫秒的目標位置（0～10000）
+      extra-latency-ms: 1000
+
+  # Hitboxes（攻擊視線）：攻擊的那個 tick 內，視線（含視角插值、兩個眼睛位置、站立 / 潛行 / 游泳高度）
+  # 沒有打中任何一個目標可能的碰撞箱就通知。需要 reach.enabled 的實體追蹤資料；基岩版不檢查。只通知
+  hitboxes:
+    enabled: true
+    # 目標碰撞箱向外放寬（格，0～1）
+    expand: 0.1
+    alert-interval-seconds: 10
+    # 每次沒打中都在後台印出判定資料（視角、眼睛位置、碰撞箱），回報誤判時使用
+    debug: false
+
+  # 封包順序：原版客戶端在每個 tick 內，攻擊、揮手、互動、挖掘、使用物品、按鍵、疾跑 / 潛行
+  # 一定在移動封包之前送出；在之後送出代表封包是外掛插入的。基岩版不檢查。只通知
+  packet-order:
+    enabled: true
+    # 1.21.2 以前的客戶端經 ViaBackwards 連入，預設不檢查
+    check-legacy-clients: false
+    alert-interval-seconds: 10
+
+  # PING 未回應：客戶端還在送遊戲封包，卻很久沒有回應伺服器的 PING（故意不回可以躲過 Timer 檢查）
+  # 目前只通知管理員，不扣信用、不警告、不踢出；基岩版不檢查
+  transaction-timeout:
+    enabled: true
+    # 1.21.2 以前的客戶端經 ViaBackwards 連入，預設不檢查
+    check-legacy-clients: false
+    # 最舊的未回應 PING 超過幾秒才判定（10～600）
+    timeout-seconds: 30
+    # 同一位玩家幾秒內最多通知一次
+    alert-interval-seconds: 30
+
   # Timer（加速）：客戶端遊戲速度比正常快。目前只通知管理員，不扣信用、不警告、不踢出
   timer:
     enabled: true
@@ -209,3 +260,7 @@ update-checker:
   check-on-startup: true
   # 有 zerosentinel.version 權限的管理員登入 3 秒後提醒新版本
   notify-on-join: true
+
+# /zs perf 的封包處理耗時統計（抽樣量測，成本極低；關閉後 /zs perf 不再統計）
+perf:
+  enabled: true

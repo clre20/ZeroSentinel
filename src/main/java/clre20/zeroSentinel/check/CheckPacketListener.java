@@ -70,6 +70,15 @@ public final class CheckPacketListener implements PacketListener {
 
     @Override
     public void onPacketReceive(PacketReceiveEvent event) {
+        long perf = clre20.zeroSentinel.perf.PerfStats.INSTANCE.start(clre20.zeroSentinel.perf.PerfStats.Section.CLIENT_REPORT);
+        try {
+            receive(event);
+        } finally {
+            clre20.zeroSentinel.perf.PerfStats.INSTANCE.end(clre20.zeroSentinel.perf.PerfStats.Section.CLIENT_REPORT, perf);
+        }
+    }
+
+    private void receive(PacketReceiveEvent event) {
         PacketTypeCommon type = event.getPacketType();
         if (!(type instanceof PacketType.Play.Client client)) {
             return;

@@ -20,6 +20,8 @@ public final class TransactionState {
     private long lastAckSeq = -1;
     private long lastPongNanos;
     private long lastAckSentNanos;
+    /** 最舊的未回應 PING 的送出時間（-1 = 沒有未回應的 PING）；不受紀錄容量限制 */
+    private long pendingSinceNanos = -1;
     private long lastSendNanos = Long.MIN_VALUE / 2;
     private double rttEmaMs = -1;
     private long lastRttMs = -1;
@@ -57,6 +59,9 @@ public final class TransactionState {
         wireIds[idx] = id;
         sentNanos[idx] = nowNanos;
         lastSendNanos = nowNanos;
+        if (pendingSinceNanos < 0) {
+            pendingSinceNanos = nowNanos;
+        }
         return id;
     }
 
@@ -73,6 +78,8 @@ public final class TransactionState {
                 lastAckSeq = seq;
                 lastPongNanos = nowNanos;
                 lastAckSentNanos = sentNanos[idx];
+                // 下一個未回應的 PING 一定比剛確認的新，還在紀錄裡
+                pendingSinceNanos = seq + 1 < nextSeq ? sentNanos[(int) ((seq + 1) % RING)] : -1;
                 long rtt = Math.max(0, (nowNanos - sentNanos[idx]) / 1_000_000L);
                 lastRttMs = rtt;
                 rttEmaMs = rttEmaMs < 0 ? rtt : rttEmaMs * 0.8 + rtt * 0.2;
@@ -131,6 +138,13 @@ public final class TransactionState {
 
     public synchronized long lastSendNanos() {
         return lastSendNanos;
+    }
+
+    /**
+     * 最舊的「已送出但還沒被回應」的 PING 的送出時間；沒有未回應的 PING 時回傳 -1。
+     */
+    public synchronized long oldestPendingNanos() {
+        return pendingSinceNanos;
     }
 
     /** 最後一個被回應的 PING 的送出時間 */

@@ -106,6 +106,11 @@ public final class ZeroSentinelCommand implements TabExecutor {
                 }
             }
             case "trust" -> trust(sender, label, args);
+            case "perf" -> {
+                if (check(sender, Permissions.PERF)) {
+                    perf(sender, args);
+                }
+            }
             default -> msg().send(sender, "command.unknown", "label", label);
         }
         return true;
@@ -141,6 +146,9 @@ public final class ZeroSentinelCommand implements TabExecutor {
         }
         if (sender.hasPermission(Permissions.VERSIONS)) {
             msg().send(sender, "help.versions", "label", label);
+        }
+        if (sender.hasPermission(Permissions.PERF)) {
+            msg().send(sender, "help.perf", "label", label);
         }
         if (sender.hasPermission(Permissions.TRUST)) {
             msg().send(sender, "help.trust", "label", label);
@@ -508,6 +516,33 @@ public final class ZeroSentinelCommand implements TabExecutor {
         }
     }
 
+    // ---------------- perf ----------------
+
+    private void perf(CommandSender sender, String[] args) {
+        clre20.zeroSentinel.perf.PerfStats perf = clre20.zeroSentinel.perf.PerfStats.INSTANCE;
+        if (args.length >= 2 && args[1].equalsIgnoreCase("reset")) {
+            perf.reset();
+            msg().send(sender, "perf.reset");
+            return;
+        }
+        if (!perf.enabled()) {
+            msg().send(sender, "perf.disabled");
+            return;
+        }
+        int online = plugin.getServer().getOnlinePlayers().size();
+        msg().send(sender, "perf.header", "seconds", String.valueOf(Math.round(perf.elapsedSeconds())),
+                "players", String.valueOf(online));
+        double cpu = 0;
+        for (clre20.zeroSentinel.perf.PerfStats.Row r : perf.snapshot()) {
+            cpu += r.cpuPercent();
+            msg().send(sender, "perf.line", "section", msg().raw("perf.section." + r.section().key()),
+                    "calls", String.valueOf(r.calls()), "rate", String.format("%.0f", r.perSecond()),
+                    "avg", String.format("%.2f", r.avgMicros()), "max", String.format("%.0f", r.maxMicros()),
+                    "cpu", String.format("%.3f", r.cpuPercent()));
+        }
+        msg().send(sender, "perf.total", "cpu", String.format("%.3f", cpu));
+    }
+
     // ---------------- trust ----------------
 
     /** 玩家名稱：Java 版 3～16 字元英數底線；基岩版（Floodgate）可能帶前綴，最長 32 字元 */
@@ -675,6 +710,7 @@ public final class ZeroSentinelCommand implements TabExecutor {
             addIf(sender, out, Permissions.VERDICT, "verdict");
             addIf(sender, out, Permissions.DEBUG, "debug");
             addIf(sender, out, Permissions.VERSIONS, "versions");
+            addIf(sender, out, Permissions.PERF, "perf");
             addIf(sender, out, Permissions.TRUST, "trust");
             if (!out.contains("trust")) {
                 addIf(sender, out, Permissions.TRUST_ADMIN, "trust");
@@ -701,6 +737,15 @@ public final class ZeroSentinelCommand implements TabExecutor {
                     }
                     return filter(new ArrayList<>(SECONDS_SUGGESTIONS), args[2]);
                 }
+            }
+            case "perf" -> {
+                if (!sender.hasPermission(Permissions.PERF)) {
+                    return List.of();
+                }
+                if (args.length == 2) {
+                    return filter(new ArrayList<>(List.of("reset")), args[1]);
+                }
+                return List.of();
             }
             case "verdict" -> {
                 if (!sender.hasPermission(Permissions.VERDICT)) {

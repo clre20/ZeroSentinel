@@ -1,0 +1,234 @@
+package clre20.zeroSentinel.check.reach;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+
+/**
+ * 單一玩家客戶端看得到的實體（只追蹤有收錄尺寸的實體）。不依賴 Bukkit 與 PacketEvents，可用錄製檔回放測試。
+ * 只在該玩家的 netty 執行緒使用；玩家離線時整個物件一起丟掉。
+ */
+public final class EntityTracker {
+
+    /** 上限：避免伺服器送出大量實體時記憶體無限增加（超過就不再追蹤新實體） */
+    static final int MAX_ENTITIES = 2048;
+
+    private final Int2ObjectOpenHashMap<TrackedEntity> entities = new Int2ObjectOpenHashMap<>();
+    /** 玩家自己的實體 ID（不追蹤自己） */
+    private volatile int selfId = Integer.MIN_VALUE;
+    /** 玩家正坐在哪個實體上（0 = 沒有） */
+    private int riding;
+    /** 玩家的互動距離屬性被改過（不是預設 3.0 或有修飾）：不檢查 */
+    private boolean customReach;
+
+    public void setSelf(int id) {
+        this.selfId = id;
+    }
+
+    public boolean riding() {
+        return riding != 0;
+    }
+
+    public boolean customReach() {
+        return customReach;
+    }
+
+    public void setCustomReach(boolean custom) {
+        this.customReach = custom;
+    }
+
+    public void spawn(int id, String typeKey, double x, double y, double z, long now) {
+        if (id == selfId) {
+            return;
+        }
+        float[] size = EntitySizes.of(typeKey);
+        if (size == null) {
+            entities.remove(id);
+            return;
+        }
+        if (entities.size() >= MAX_ENTITIES && !entities.containsKey(id)) {
+            return;
+        }
+        TrackedEntity e = new TrackedEntity(size[0], size[1]);
+        e.add(x, y, z, now);
+        entities.put(id, e);
+    }
+
+    public void moveRelative(int id, double dx, double dy, double dz, long now) {
+        TrackedEntity e = entities.get(id);
+        if (e != null && e.hasPosition()) {
+            e.add(e.lastX() + dx, e.lastY() + dy, e.lastZ() + dz, now);
+        }
+    }
+
+    public void moveAbsolute(int id, double x, double y, double z, long now) {
+        TrackedEntity e = entities.get(id);
+        if (e != null) {
+            e.add(x, y, z, now);
+        }
+    }
+
+    /** 帶相對旗標的傳送（1.21.2 起）：各軸是否為相對值 */
+    public void teleport(int id, double x, double y, double z, boolean relX, boolean relY, boolean relZ, long now) {
+        TrackedEntity e = entities.get(id);
+        if (e == null) {
+            return;
+        }
+        if ((relX || relY || relZ) && !e.hasPosition()) {
+            return;
+        }
+        double nx = relX ? e.lastX() + x : x;
+        double ny = relY ? e.lastY() + y : y;
+        double nz = relZ ? e.lastZ() + z : z;
+        e.add(nx, ny, nz, now);
+    }
+
+    public void remove(int id) {
+        entities.remove(id);
+        if (riding == id) {
+            riding = 0;
+        }
+    }
+
+    public void clear() {
+        entities.clear();
+        riding = 0;
+    }
+
+    /** 坐騎關係：這些實體坐在 vehicle 上 */
+    public void passengers(int vehicle, int[] passengerIds) {
+        boolean self = false;
+        for (int p : passengerIds) {
+            if (p == selfId) {
+                self = true;
+            }
+            TrackedEntity e = entities.get(p);
+            if (e != null) {
+                e.passenger = true;
+            }
+        }
+        if (self) {
+            riding = vehicle;
+        } else if (riding == vehicle) {
+            riding = 0;
+        }
+    }
+
+    public void scale(int id, double scale) {
+        TrackedEntity e = entities.get(id);
+        if (e != null) {
+            e.scale = scale;
+        }
+    }
+
+    /** 最新位置的中心（測試與除錯用）；沒有追蹤時回傳 null */
+    public double[] center(int id) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || !e.hasPosition()) {
+            return null;
+        }
+        return new double[]{e.lastX(), e.lastY() + e.height / 2.0, e.lastZ()};
+    }
+
+    public int size() {
+        return entities.size();
+    }
+
+    /**
+     * 攻擊者眼睛到目標碰撞箱的最短距離（考慮客戶端可能看到的所有位置與插值）。
+     *
+     * @param floorNanos 最後一個被回應的 PING 的送出時間：在它之前送出的位置客戶端一定已收到
+     * @param eyeY0      眼睛最低高度（腳底 + 0.4）
+     * @param eyeY1      眼睛最高高度（腳底 + 1.62）
+     * @param expand     碰撞箱向外放寬
+     * @return 最短距離；無法確定時回傳 NaN（不判定）
+     */
+    public double distance(int id, long floorNanos, double eyeX, double eyeY0, double eyeY1, double eyeZ, double expand) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || e.passenger || Double.isNaN(e.scale) || !e.hasPosition()) {
+            return Double.NaN;
+        }
+        double hw = e.width * e.scale / 2.0 + expand;
+        double h = e.height * e.scale;
+        double best = Double.MAX_VALUE;
+        boolean reachedFloor = false;
+        int n = e.count();
+        for (int i = 0; i < n; i++) {
+            int idx = e.index(i);
+            // 這一筆與前一筆之間是插值範圍（客戶端可能停在兩者之間的任何位置）
+            double x0 = e.x(idx), y0 = e.y(idx), z0 = e.z(idx);
+            double x1 = x0, y1 = y0, z1 = z0;
+            if (i + 1 < n) {
+                int prev = e.index(i + 1);
+                x1 = e.x(prev);
+                y1 = e.y(prev);
+                z1 = e.z(prev);
+            }
+            double d = boxDistance(Math.min(x0, x1) - hw, Math.min(y0, y1) - expand, Math.min(z0, z1) - hw,
+                    Math.max(x0, x1) + hw, Math.max(y0, y1) + h + expand, Math.max(z0, z1) + hw,
+                    eyeX, eyeY0, eyeY1, eyeZ);
+            if (d < best) {
+                best = d;
+            }
+            if (e.time(idx) <= floorNanos) {
+                // 客戶端一定已經收到這一筆，更舊的不可能再看到（插值範圍已包含上一筆）
+                reachedFloor = true;
+                break;
+            }
+        }
+        if (!reachedFloor && n == TrackedEntity.HISTORY) {
+            // 紀錄不夠舊，無法涵蓋客戶端可能看到的位置
+            return Double.NaN;
+        }
+        return best;
+    }
+
+    /** boxes() 一次最多輸出的碰撞箱數量 */
+    public static final int MAX_BOXES = TrackedEntity.HISTORY;
+
+    /**
+     * 客戶端在 floorNanos 之後可能看到的所有碰撞箱（每筆紀錄與前一筆之間的插值範圍各一個），
+     * 每個碰撞箱 6 個值（minX, minY, minZ, maxX, maxY, maxZ）寫入 out。
+     * 回傳碰撞箱數量；無法確定時回傳 -1。
+     */
+    public int boxes(int id, long floorNanos, double expand, double[] out) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || e.passenger || Double.isNaN(e.scale) || !e.hasPosition()) {
+            return -1;
+        }
+        double hw = e.width * e.scale / 2.0 + expand;
+        double h = e.height * e.scale;
+        int n = e.count();
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            int idx = e.index(i);
+            double x0 = e.x(idx), y0 = e.y(idx), z0 = e.z(idx);
+            double x1 = x0, y1 = y0, z1 = z0;
+            if (i + 1 < n) {
+                int prev = e.index(i + 1);
+                x1 = e.x(prev);
+                y1 = e.y(prev);
+                z1 = e.z(prev);
+            }
+            int o = k * 6;
+            out[o] = Math.min(x0, x1) - hw;
+            out[o + 1] = Math.min(y0, y1) - expand;
+            out[o + 2] = Math.min(z0, z1) - hw;
+            out[o + 3] = Math.max(x0, x1) + hw;
+            out[o + 4] = Math.max(y0, y1) + h + expand;
+            out[o + 5] = Math.max(z0, z1) + hw;
+            k++;
+            if (e.time(idx) <= floorNanos) {
+                return k;
+            }
+        }
+        return n == TrackedEntity.HISTORY ? -1 : k;
+    }
+
+    /** 眼睛（垂直線段 eyeY0～eyeY1）到碰撞箱的最短距離 */
+    public static double boxDistance(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                              double ex, double ey0, double ey1, double ez) {
+        double dx = Math.max(0, Math.max(minX - ex, ex - maxX));
+        double dz = Math.max(0, Math.max(minZ - ez, ez - maxZ));
+        double dy = Math.max(0, Math.max(minY - ey1, ey0 - maxY));
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}

@@ -59,6 +59,35 @@ public final class ConfigManager {
 
     private volatile clre20.zeroSentinel.storage.StorageConfig storageConfig;
 
+    // Reach
+    private volatile boolean reachEnabled = true;
+    private volatile boolean reachLegacy = false;
+    private volatile double reachMaxDistance = 3.1;
+    private volatile double reachHitboxExpand = 0.0;
+    private volatile int reachAlertIntervalSeconds = 10;
+    private volatile int combatTransactionIntervalMs = 100;
+    private volatile boolean bedrockReachEnabled = true;
+    private volatile double bedrockReachMaxDistance = 4.5;
+    private volatile int bedrockReachExtraMs = 1000;
+
+    // Hitboxes
+    private volatile boolean hitboxesEnabled = true;
+    private volatile double hitboxesExpand = 0.1;
+    private volatile int hitboxesAlertIntervalSeconds = 10;
+    private volatile boolean hitboxesDebug = false;
+
+    // 封包順序（Post）
+    private volatile boolean postEnabled = true;
+    private volatile boolean postLegacy = false;
+    private volatile int postAlertIntervalSeconds = 10;
+
+    // PING 未回應
+    private volatile boolean transactionTimeoutEnabled = true;
+    private volatile boolean transactionTimeoutLegacy = false;
+    private volatile int transactionTimeoutSeconds = 30;
+    private volatile int transactionTimeoutAlertIntervalSeconds = 30;
+    private volatile boolean perfEnabled = true;
+
     // Timer
     private volatile boolean timerEnabled = true;
     private volatile boolean timerBedrock = false;
@@ -176,6 +205,32 @@ public final class ConfigManager {
         clientReportCheckBedrock = cfg.getBoolean("checks.client-report.check-bedrock", false);
         clientFrozenEnabled = cfg.getBoolean("checks.client-frozen.enabled", true);
         clientFrozenKickSeconds = clamp(cfg.getInt("checks.client-frozen.kick-after-seconds", 60), 10, 3600);
+
+        reachEnabled = cfg.getBoolean("checks.reach.enabled", true);
+        reachLegacy = cfg.getBoolean("checks.reach.check-legacy-clients", false);
+        reachMaxDistance = Math.max(3.0, Math.min(10.0, cfg.getDouble("checks.reach.max-distance", 3.1)));
+        reachHitboxExpand = Math.max(0.0, Math.min(1.0, cfg.getDouble("checks.reach.hitbox-expand", 0.0)));
+        reachAlertIntervalSeconds = clamp(cfg.getInt("checks.reach.alert-interval-seconds", 10), 1, 3600);
+        combatTransactionIntervalMs = clamp(cfg.getInt("checks.reach.combat-transaction-interval-ms", 100), 50, 1000);
+        bedrockReachEnabled = cfg.getBoolean("checks.reach.bedrock.enabled", true);
+        bedrockReachMaxDistance = Math.max(3.0, Math.min(10.0, cfg.getDouble("checks.reach.bedrock.max-distance", 4.5)));
+        bedrockReachExtraMs = clamp(cfg.getInt("checks.reach.bedrock.extra-latency-ms", 1000), 0, 10000);
+
+        hitboxesEnabled = cfg.getBoolean("checks.hitboxes.enabled", true);
+        hitboxesExpand = Math.max(0.0, Math.min(1.0, cfg.getDouble("checks.hitboxes.expand", 0.1)));
+        hitboxesAlertIntervalSeconds = clamp(cfg.getInt("checks.hitboxes.alert-interval-seconds", 10), 1, 3600);
+        hitboxesDebug = cfg.getBoolean("checks.hitboxes.debug", false);
+
+        postEnabled = cfg.getBoolean("checks.packet-order.enabled", true);
+        postLegacy = cfg.getBoolean("checks.packet-order.check-legacy-clients", false);
+        postAlertIntervalSeconds = clamp(cfg.getInt("checks.packet-order.alert-interval-seconds", 10), 1, 3600);
+
+        transactionTimeoutEnabled = cfg.getBoolean("checks.transaction-timeout.enabled", true);
+        transactionTimeoutLegacy = cfg.getBoolean("checks.transaction-timeout.check-legacy-clients", false);
+        transactionTimeoutSeconds = clamp(cfg.getInt("checks.transaction-timeout.timeout-seconds", 30), 10, 600);
+        transactionTimeoutAlertIntervalSeconds = clamp(cfg.getInt("checks.transaction-timeout.alert-interval-seconds", 30), 1, 3600);
+        perfEnabled = cfg.getBoolean("perf.enabled", true);
+        clre20.zeroSentinel.perf.PerfStats.INSTANCE.setEnabled(perfEnabled);
 
         timerEnabled = cfg.getBoolean("checks.timer.enabled", true);
         timerBedrock = cfg.getBoolean("checks.timer.check-bedrock", false);
@@ -388,4 +443,24 @@ public final class ConfigManager {
     public int getPacketCrashTrustPerViolation() { return packetCrashTrustPerViolation; }
     public int getPacketCrashTrustPerKick() { return packetCrashTrustPerKick; }
     public int getPacketBadTrustPerViolation() { return packetBadTrustPerViolation; }
+    public boolean isTransactionTimeoutEnabled() { return transactionTimeoutEnabled; }
+    public boolean isTransactionTimeoutLegacy() { return transactionTimeoutLegacy; }
+    public int getTransactionTimeoutSeconds() { return transactionTimeoutSeconds; }
+    public int getTransactionTimeoutAlertIntervalSeconds() { return transactionTimeoutAlertIntervalSeconds; }
+    public boolean isReachEnabled() { return reachEnabled; }
+    public boolean isReachLegacy() { return reachLegacy; }
+    public double getReachMaxDistance() { return reachMaxDistance; }
+    public double getReachHitboxExpand() { return reachHitboxExpand; }
+    public int getReachAlertIntervalSeconds() { return reachAlertIntervalSeconds; }
+    public boolean isBedrockReachEnabled() { return bedrockReachEnabled; }
+    public double getBedrockReachMaxDistance() { return bedrockReachMaxDistance; }
+    public int getBedrockReachExtraMs() { return bedrockReachExtraMs; }
+    public boolean isHitboxesEnabled() { return hitboxesEnabled; }
+    public double getHitboxesExpand() { return hitboxesExpand; }
+    public int getHitboxesAlertIntervalSeconds() { return hitboxesAlertIntervalSeconds; }
+    public boolean isPostEnabled() { return postEnabled; }
+    public boolean isPostLegacy() { return postLegacy; }
+    public int getPostAlertIntervalSeconds() { return postAlertIntervalSeconds; }
+    public int getCombatTransactionIntervalMs() { return combatTransactionIntervalMs; }
+    public boolean isHitboxesDebug() { return hitboxesDebug; }
 }

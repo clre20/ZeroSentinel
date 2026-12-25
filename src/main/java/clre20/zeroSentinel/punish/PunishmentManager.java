@@ -117,7 +117,9 @@ public final class PunishmentManager {
         CodeRecord code = events.issueCode(flag.event(), MessageType.WARN);
         msg().sendNoPrefix(player, "checks." + check + ".warn", "code", code.display(),
                 "count", String.valueOf(count), "max", String.valueOf(threshold));
-        alert("alerts.violation", "player", player.getName(), "check", msg().raw("checks." + check + ".name"),
+        // 只警告不踢出的檢查（門檻 NEVER_KICK）不顯示「次數/門檻」，改顯示「第 N 次」
+        alert(baseKick >= NEVER_KICK ? "alerts.violation-warn-only" : "alerts.violation", "player", player.getName(),
+                "check", msg().raw("checks." + check + ".name"),
                 "count", String.valueOf(count), "max", String.valueOf(threshold), "trust", String.valueOf(score),
                 "event", eventText);
         return Outcome.WARNED;
@@ -187,6 +189,42 @@ public final class PunishmentManager {
         if (outcome != Outcome.WARNED && outcome != Outcome.PAUSED_LOW_TPS) {
             d.packetVl[i] = 0;
         }
+    }
+
+    /** Reach（1.6.0 起 experimental）：只建立事件、錄製並通知管理員。主執行緒呼叫 */
+    public void reachAlert(UUID uuid, String name, int count, double maxDistance, boolean bedrock) {
+        combatAlert(bedrock ? "Reach-Bedrock" : "Reach", bedrock ? "alerts.reach-bedrock" : "alerts.reach", uuid, name,
+                "count", String.valueOf(count), "distance", String.format("%.2f", maxDistance));
+    }
+
+    /**
+     * 只通知的戰鬥類檢查（Reach、Hitboxes、PacketOrder）：建立事件、新事件自動錄製、通知管理員。
+     * 不扣信用、不警告、不踢出。主執行緒呼叫
+     */
+    public void combatAlert(String category, String messageKey, UUID uuid, String name, String... placeholders) {
+        EventManager events = plugin.getEventManager();
+        EventManager.FlagResult flag = events.flag(uuid, name, category);
+        if (flag.isNew() && plugin.getServer().getPlayer(uuid) != null) {
+            plugin.getRecordingManager().startForEvent(uuid, flag.event().id());
+        }
+        String[] args = new String[placeholders.length + 4];
+        args[0] = "player";
+        args[1] = name;
+        System.arraycopy(placeholders, 0, args, 2, placeholders.length);
+        args[args.length - 2] = "event";
+        args[args.length - 1] = EventId.format(flag.event().id());
+        alert(messageKey, args);
+    }
+
+    /** PING 未回應（1.5.0 為 experimental）：只建立事件、錄製並通知管理員。主執行緒呼叫 */
+    public void transactionTimeoutAlert(UUID uuid, String name, long seconds) {
+        EventManager events = plugin.getEventManager();
+        EventManager.FlagResult flag = events.flag(uuid, name, "TransactionTimeout");
+        if (flag.isNew() && plugin.getServer().getPlayer(uuid) != null) {
+            plugin.getRecordingManager().startForEvent(uuid, flag.event().id());
+        }
+        alert("alerts.transaction-timeout", "player", name, "seconds", String.valueOf(seconds),
+                "event", EventId.format(flag.event().id()));
     }
 
     /** Timer（1.3.0 為 experimental）：只建立事件、錄製並通知管理員。主執行緒呼叫 */

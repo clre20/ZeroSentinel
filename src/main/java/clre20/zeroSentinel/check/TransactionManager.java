@@ -15,7 +15,9 @@ import java.util.concurrent.TimeUnit;
  */
 public final class TransactionManager {
 
-    private static final long CHECK_EVERY_MS = 250;
+    private static final long CHECK_EVERY_MS = 50;
+    /** 最後一次攻擊後多久內算「戰鬥中」（改用較短的 PING 間隔） */
+    private static final long COMBAT_NANOS = 10_000_000_000L;
 
     private final ZeroSentinel plugin;
     private final PlayerDataManager players;
@@ -44,10 +46,13 @@ public final class TransactionManager {
 
     private void tick() {
         try {
-            long interval = plugin.getConfigManager().getTransactionIntervalMs() * 1_000_000L;
+            var c = plugin.getConfigManager();
+            long interval = c.getTransactionIntervalMs() * 1_000_000L;
+            long combat = Math.min(interval, c.getCombatTransactionIntervalMs() * 1_000_000L);
             long now = System.nanoTime();
             for (PlayerData d : players.all()) {
-                if (now - d.transaction().lastSendNanos() >= interval) {
+                long wait = now - d.lastAttackNanos() < COMBAT_NANOS ? combat : interval;
+                if (now - d.transaction().lastSendNanos() >= wait) {
                     send(d);
                 }
             }
@@ -64,11 +69,14 @@ public final class TransactionManager {
         if (user.getEncoderState() != ConnectionState.PLAY) {
             return;
         }
+        long perf = clre20.zeroSentinel.perf.PerfStats.INSTANCE.start(clre20.zeroSentinel.perf.PerfStats.Section.TRANSACTION);
         int id = d.transaction().next(System.nanoTime());
         try {
             user.sendPacket(new WrapperPlayServerPing(id));
         } catch (RuntimeException ignored) {
             // 連線正在關閉
+        } finally {
+            clre20.zeroSentinel.perf.PerfStats.INSTANCE.end(clre20.zeroSentinel.perf.PerfStats.Section.TRANSACTION, perf);
         }
     }
 }

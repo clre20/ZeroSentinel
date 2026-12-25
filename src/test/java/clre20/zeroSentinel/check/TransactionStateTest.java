@@ -55,4 +55,22 @@ class TransactionStateTest {
         assertFalse(t.mayFly());
         assertFalse(t.mayCreative());
     }
+
+    @Test
+    void oldestPending() {
+        TransactionState t = new TransactionState();
+        assertEquals(-1, t.oldestPendingNanos());
+        int a = t.next(100 * MS);
+        int b = t.next(200 * MS);
+        assertEquals(100 * MS, t.oldestPendingNanos());
+        t.onPong(a, 250 * MS);
+        assertEquals(200 * MS, t.oldestPendingNanos());
+        t.onPong(b, 300 * MS);
+        assertEquals(-1, t.oldestPendingNanos());
+        // 一直不回應：超過紀錄容量（64 個）後仍回傳第一個未回應的送出時間
+        for (int i = 0; i < 100; i++) {
+            t.next((1000 + i) * MS);
+        }
+        assertEquals(1000 * MS, t.oldestPendingNanos());
+    }
 }

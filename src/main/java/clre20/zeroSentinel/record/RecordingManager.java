@@ -145,8 +145,13 @@ public final class RecordingManager {
         receiveListener = PacketEvents.getAPI().getEventManager().registerListener(new PacketListener() {
             @Override
             public void onPacketReceive(PacketReceiveEvent event) {
-                handle(event.getPacketType(), event.getUser(), event.getPacketId(), event.getByteBuf(),
-                        RecordEntry.CLIENT_TO_SERVER);
+                long perf = clre20.zeroSentinel.perf.PerfStats.INSTANCE.start(clre20.zeroSentinel.perf.PerfStats.Section.RECORD_IN);
+                try {
+                    handle(event.getPacketType(), event.getUser(), event.getPacketId(), event.getByteBuf(),
+                            RecordEntry.CLIENT_TO_SERVER);
+                } finally {
+                    clre20.zeroSentinel.perf.PerfStats.INSTANCE.end(clre20.zeroSentinel.perf.PerfStats.Section.RECORD_IN, perf);
+                }
             }
         }, PacketListenerPriority.LOWEST);
         sendListener = PacketEvents.getAPI().getEventManager().registerListener(new PacketListener() {
@@ -156,8 +161,13 @@ public final class RecordingManager {
                 if (!(type instanceof PacketType.Play.Server server) || !OUTBOUND.contains(server)) {
                     return;
                 }
-                handle(type, event.getUser(), event.getPacketId(), event.getByteBuf(),
-                        RecordEntry.SERVER_TO_CLIENT);
+                long perf = clre20.zeroSentinel.perf.PerfStats.INSTANCE.start(clre20.zeroSentinel.perf.PerfStats.Section.RECORD_OUT);
+                try {
+                    handle(type, event.getUser(), event.getPacketId(), event.getByteBuf(),
+                            RecordEntry.SERVER_TO_CLIENT);
+                } finally {
+                    clre20.zeroSentinel.perf.PerfStats.INSTANCE.end(clre20.zeroSentinel.perf.PerfStats.Section.RECORD_OUT, perf);
+                }
             }
         }, PacketListenerPriority.MONITOR);
 

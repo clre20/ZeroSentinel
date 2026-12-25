@@ -2,6 +2,7 @@ package clre20.zeroSentinel.check;
 
 import clre20.zeroSentinel.ZeroSentinel;
 import clre20.zeroSentinel.config.ConfigManager;
+import clre20.zeroSentinel.perf.PerfStats;
 import clre20.zeroSentinel.util.Sync;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListener;
@@ -92,6 +93,15 @@ public final class PacketCheckListener {
     // ---------------- 接收 ----------------
 
     private void handleReceive(PacketReceiveEvent event) {
+        long perf = PerfStats.INSTANCE.start(PerfStats.Section.CHECK_IN);
+        try {
+            handleReceive0(event);
+        } finally {
+            PerfStats.INSTANCE.end(PerfStats.Section.CHECK_IN, perf);
+        }
+    }
+
+    private void handleReceive0(PacketReceiveEvent event) {
         PacketTypeCommon type = event.getPacketType();
         if (!(type instanceof PacketType.Play.Client client)) {
             return;
@@ -99,7 +109,8 @@ public final class PacketCheckListener {
         switch (client) {
             case PONG, CLIENT_TICK_END, PLAYER_POSITION, PLAYER_POSITION_AND_ROTATION, PLAYER_ROTATION, HELD_ITEM_CHANGE,
                  ENTITY_ACTION, TELEPORT_CONFIRM, PLAYER_ABILITIES, CREATIVE_INVENTORY_ACTION, ATTACK,
-                 INTERACT_ENTITY, NAME_ITEM, TAB_COMPLETE, PLUGIN_MESSAGE, EDIT_BOOK, UPDATE_SIGN -> {
+                 INTERACT_ENTITY, NAME_ITEM, TAB_COMPLETE, PLUGIN_MESSAGE, EDIT_BOOK, UPDATE_SIGN,
+                 PLAYER_FLYING, VEHICLE_MOVE, ANIMATION, PUNCH, PLAYER_DIGGING, USE_ITEM, PLAYER_INPUT -> {
                 // 需要檢查的類型
             }
             default -> {
@@ -126,9 +137,14 @@ public final class PacketCheckListener {
                 return;
             }
             if (client == PacketType.Play.Client.CLIENT_TICK_END) {
+                long now = System.nanoTime();
+                transactionTimeout(d, c, now);
                 timer(d, c);
+                hitboxes(d, c, now);
+                d.combat().onTickEnd(now);
                 return;
             }
+            combat(event, client, d, c, buf, readerIndex);
             if (!c.isPacketChecksEnabled()) {
                 return;
             }
@@ -250,8 +266,231 @@ public final class PacketCheckListener {
         }
     }
 
+    private static final int TIMEOUT_TICKS = 100;
+
     /** 1.21.2 起原生支援 CLIENT_TICK_END 的協議版本 */
     private static final int TICK_END_PROTOCOL = 768;
+
+    /** 攻擊者眼睛高度範圍（趴下 / 游泳 0.4 ～ 站立 1.62），取最近的一點 */
+    private static final double EYE_LOW = 0.4;
+    private static final double EYE_HIGH = 1.62;
+    /** 被伺服器傳送後幾秒內不檢查 Reach（客戶端位置還沒更新） */
+    private static final long TELEPORT_GRACE_NANOS = 2_000_000_000L;
+    private static final long SECOND = 1_000_000_000L;
+    /** 上一個 tick 結束到攻擊超過這個時間就不判定（原版 50ms 一個 tick；更久代表客戶端卡頓或遊戲沒在跑） */
+    private static final long STALE_TICK_NANOS = 200_000_000L;
+
+    /** 戰鬥相關：位置、視角、封包順序、攻擊 */
+    private void combat(PacketReceiveEvent event, PacketType.Play.Client client, PlayerData d, ConfigManager c,
+                        Object buf, int readerIndex) {
+        boolean reach = c.isReachEnabled();
+        boolean hitboxes = c.isHitboxesEnabled();
+        boolean post = c.isPostEnabled() && !d.bedrock()
+                && (d.protocol() <= 0 || d.protocol() >= TICK_END_PROTOCOL || c.isPostLegacy());
+        if (!reach && !hitboxes && !post) {
+            return;
+        }
+        var cs = d.combat();
+        switch (client) {
+            case PLAYER_POSITION, PLAYER_POSITION_AND_ROTATION, PLAYER_ROTATION, PLAYER_FLYING -> {
+                if (post) {
+                    cs.onMove(client == PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION);
+                }
+                if ((reach || hitboxes) && client != PacketType.Play.Client.PLAYER_FLYING) {
+                    WrapperPlayClientPlayerFlying w = new WrapperPlayClientPlayerFlying(event);
+                    Location loc = w.getLocation();
+                    if (w.hasPositionChanged()) {
+                        d.setReportedPosition(loc.getX(), loc.getY(), loc.getZ());
+                    }
+                    if (w.hasRotationChanged()) {
+                        cs.onRotation(loc.getYaw(), loc.getPitch());
+                    }
+                    ByteBufHelper.readerIndex(buf, readerIndex);
+                }
+            }
+            case VEHICLE_MOVE -> {
+                if (post) {
+                    cs.onMove(false);
+                }
+            }
+            case TELEPORT_CONFIRM -> {
+                if (post) {
+                    cs.onTeleportConfirm();
+                }
+            }
+            case ATTACK, INTERACT_ENTITY, ANIMATION, PUNCH, PLAYER_DIGGING, USE_ITEM, PLAYER_INPUT, ENTITY_ACTION -> {
+                if (post && cs.isPost()) {
+                    post(d, c, client);
+                }
+                if ((reach || hitboxes) && client == PacketType.Play.Client.ATTACK) {
+                    attack(d, c, new WrapperPlayClientAttack(event).getEntityId());
+                    ByteBufHelper.readerIndex(buf, readerIndex);
+                }
+            }
+            default -> {
+                // 其他封包與戰鬥判定無關
+            }
+        }
+    }
+
+    /**
+     * 攻擊：Reach（攻擊者眼睛到目標碰撞箱的最短距離）與 Hitboxes（等到 tick 結束、知道這個 tick 的視角後再判定）。
+     * 只要有一項無法確定（實體沒追蹤、紀錄不夠舊、坐騎、創造模式、互動距離被改過、剛被傳送…）就不判定。
+     */
+    private void attack(PlayerData d, ConfigManager c, int target) {
+        boolean bedrock = d.bedrock();
+        if (bedrock ? !c.isBedrockReachEnabled()
+                : d.protocol() > 0 && d.protocol() < TICK_END_PROTOCOL && !c.isReachLegacy()) {
+            return;
+        }
+        long now = System.nanoTime();
+        d.markAttack(now);
+        if (now < d.exemptUntilNanos() || plugin.getLagMonitor().inGrace(now)) {
+            return;
+        }
+        if (!d.hasReportedPosition() || now - d.lastTeleportSentNanos() < TELEPORT_GRACE_NANOS
+                || d.lastTeleportSentNanos() > d.reportedPositionNanos()) {
+            return;
+        }
+        var tracker = d.entities();
+        if (tracker.riding() || tracker.customReach() || d.transaction().mayCreative()) {
+            return;
+        }
+        long floor = d.transaction().lastAckSentNanos();
+        if (floor == 0) {
+            return;
+        }
+        if (!bedrock && now - d.combat().lastTickEndNanos() > STALE_TICK_NANOS) {
+            // 客戶端超過 200ms 沒有送 tick 結束：剛卡頓過或遊戲沒在跑，回報的位置與視角可能是舊的，不判定（沒在跑卻攻擊交給客戶端回報異常檢查）
+            return;
+        }
+        if (bedrock) {
+            // 基岩版的 PING 由 Geyser 轉換，回應時間不代表客戶端已經顯示新位置：再往前放寬
+            floor -= c.getBedrockReachExtraMs() * 1_000_000L;
+        }
+        var cs = d.combat();
+        double[] buffer = !bedrock && c.isHitboxesEnabled() ? cs.attackBuffer() : null;
+        double[] boxes = buffer != null ? buffer : d.scratchBoxes();
+        int n = tracker.boxes(target, floor, c.getReachHitboxExpand(), boxes);
+        if (n <= 0) {
+            return;
+        }
+        if (buffer != null) {
+            cs.commitAttack(n);
+        }
+        if (!c.isReachEnabled()) {
+            return;
+        }
+        double ex = d.reportedX(), ez = d.reportedZ();
+        double ey0 = d.reportedY() + EYE_LOW, ey1 = d.reportedY() + EYE_HIGH;
+        double dist = Double.MAX_VALUE;
+        for (int k = 0; k < n; k++) {
+            int o = k * 6;
+            double v = clre20.zeroSentinel.check.reach.EntityTracker.boxDistance(boxes[o], boxes[o + 1], boxes[o + 2],
+                    boxes[o + 3], boxes[o + 4], boxes[o + 5], ex, ey0, ey1, ez);
+            if (v < dist) {
+                dist = v;
+            }
+        }
+        double max = bedrock ? c.getBedrockReachMaxDistance() : c.getReachMaxDistance();
+        if (dist <= max) {
+            return;
+        }
+        AlertThrottle throttle = bedrock ? d.bedrockReachAlerts : d.reachAlerts;
+        int count = throttle.hit(now, dist, c.getReachAlertIntervalSeconds() * SECOND);
+        if (count > 0) {
+            UUID uuid = d.uuid();
+            String name = d.name();
+            double farthest = throttle.takeMax();
+            Sync.run(plugin, () -> plugin.getPunishmentManager().reachAlert(uuid, name, count, farthest, bedrock));
+        }
+    }
+
+    /** tick 結束：判定這個 tick 內的攻擊視線是否打中目標 */
+    private void hitboxes(PlayerData d, ConfigManager c, long now) {
+        var cs = d.combat();
+        int n = cs.pending();
+        if (n == 0) {
+            return;
+        }
+        int misses = 0;
+        if (c.isHitboxesEnabled()) {
+            double expand = c.getHitboxesExpand();
+            for (int i = 0; i < n; i++) {
+                if (!cs.hits(i, expand)) {
+                    misses++;
+                    if (c.isHitboxesDebug() && cs.debugAllowed(now)) {
+                        plugin.getLogger().info("[Hitboxes 除錯] " + d.name() + " " + cs.describe(i));
+                    }
+                }
+            }
+        }
+        cs.clearPending();
+        if (misses == 0) {
+            return;
+        }
+        int count = 0;
+        for (int i = 0; i < misses; i++) {
+            count += d.hitboxAlerts.hit(now, 0, c.getHitboxesAlertIntervalSeconds() * SECOND);
+        }
+        if (count > 0) {
+            UUID uuid = d.uuid();
+            String name = d.name();
+            int total = count;
+            Sync.run(plugin, () -> plugin.getPunishmentManager().combatAlert("Hitboxes", "alerts.hitboxes", uuid, name,
+                    "count", String.valueOf(total)));
+        }
+    }
+
+    /** 封包順序：tick 內的操作封包出現在這個 tick 的移動封包之後（原版一定在之前） */
+    private void post(PlayerData d, ConfigManager c, PacketType.Play.Client client) {
+        long now = System.nanoTime();
+        if (now < d.exemptUntilNanos() || plugin.getLagMonitor().inGrace(now)) {
+            return;
+        }
+        int count = d.postAlerts.hit(now, 0, c.getPostAlertIntervalSeconds() * SECOND);
+        if (count > 0) {
+            UUID uuid = d.uuid();
+            String name = d.name();
+            String packet = client.getName();
+            Sync.run(plugin, () -> plugin.getPunishmentManager().combatAlert("PacketOrder", "alerts.packet-order", uuid, name,
+                    "count", String.valueOf(count), "packet", packet));
+        }
+    }
+
+    /**
+     * PING 未回應：客戶端還在送 tick 結束封包（遊戲主程式在跑），卻很久沒有回應 PING。
+     * 原版客戶端每個 tick 都會處理收到的封包，正常情況下 PING 一定在下一個 tick 內回應；
+     * 故意不回 PING 會讓 Timer 的時鐘下限停住，等於關掉 Timer 檢查。
+     */
+    private void transactionTimeout(PlayerData d, ConfigManager c, long now) {
+        if (!c.isTransactionTimeoutEnabled() || d.bedrock()) {
+            return;
+        }
+        if (d.protocol() > 0 && d.protocol() < TICK_END_PROTOCOL && !c.isTransactionTimeoutLegacy()) {
+            return;
+        }
+        if (now < d.exemptUntilNanos() || plugin.getLagMonitor().inGrace(now)) {
+            return;
+        }
+        long oldest = d.transaction().oldestPendingNanos();
+        long age = oldest < 0 ? 0 : now - oldest;
+        if (age <= c.getTransactionTimeoutSeconds() * 1_000_000_000L) {
+            d.ttTicksOver = 0;
+            return;
+        }
+        // 客戶端長時間卡住剛恢復時，可能先送幾個 tick 才回 PING：要連續 100 個 tick（約 5 秒）都沒回才判定
+        if (++d.ttTicksOver < TIMEOUT_TICKS) {
+            return;
+        }
+        int count = d.transactionTimeoutReport(now, c.getTransactionTimeoutAlertIntervalSeconds() * 1_000_000_000L);
+        if (count > 0) {
+            UUID uuid = d.uuid();
+            String name = d.name();
+            long seconds = age / 1_000_000_000L;
+            Sync.run(plugin, () -> plugin.getPunishmentManager().transactionTimeoutAlert(uuid, name, seconds));
+        }
+    }
 
     private void timer(PlayerData d, ConfigManager c) {
         if (!c.isTimerEnabled()) {
@@ -312,9 +551,22 @@ public final class PacketCheckListener {
     // ---------------- 送出 ----------------
 
     private void handleSend(PacketSendEvent event) {
+        long perf = PerfStats.INSTANCE.start(PerfStats.Section.CHECK_OUT);
+        try {
+            handleSend0(event);
+        } finally {
+            PerfStats.INSTANCE.end(PerfStats.Section.CHECK_OUT, perf);
+        }
+    }
+
+    private void handleSend0(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
-        if (type != PacketType.Play.Server.PLAYER_ABILITIES
+        boolean entity = ENTITY_PACKETS.contains(type);
+        if (!entity && type != PacketType.Play.Server.PLAYER_ABILITIES
                 && type != PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
+            return;
+        }
+        if (entity && !plugin.getConfigManager().isReachEnabled()) {
             return;
         }
         PlayerData d = data(event.getUser());
@@ -324,19 +576,127 @@ public final class PacketCheckListener {
         Object buf = event.getByteBuf();
         int readerIndex = buf != null ? ByteBufHelper.readerIndex(buf) : 0;
         try {
-            if (type == PacketType.Play.Server.PLAYER_ABILITIES) {
+            if (entity) {
+                trackEntity(event, (PacketType.Play.Server) type, d);
+            } else if (type == PacketType.Play.Server.PLAYER_ABILITIES) {
                 WrapperPlayServerPlayerAbilities w = new WrapperPlayServerPlayerAbilities(event);
                 d.transaction().serverAbilities(w.isFlightAllowed(), w.isInCreativeMode());
                 // 緊接著送一個 PING：客戶端回應它，就代表已收到新的權限
                 event.getTasksAfterSend().add(() -> transactions.send(d));
             } else {
                 d.packets().onTeleportSent(new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId());
+                d.setLastTeleportSentNanos(System.nanoTime());
+                d.combat().resetPositions();
             }
         } catch (RuntimeException ignored) {
             // 無法解析時不影響送出
         } finally {
             if (buf != null) {
                 ByteBufHelper.readerIndex(buf, readerIndex);
+            }
+        }
+    }
+
+    private static final java.util.Set<PacketTypeCommon> ENTITY_PACKETS = java.util.Set.of(
+            PacketType.Play.Server.SPAWN_ENTITY,
+            PacketType.Play.Server.ENTITY_RELATIVE_MOVE,
+            PacketType.Play.Server.ENTITY_RELATIVE_MOVE_AND_ROTATION,
+            PacketType.Play.Server.ENTITY_TELEPORT,
+            PacketType.Play.Server.ENTITY_POSITION_SYNC,
+            PacketType.Play.Server.DESTROY_ENTITIES,
+            PacketType.Play.Server.SET_PASSENGERS,
+            PacketType.Play.Server.UPDATE_ATTRIBUTES,
+            PacketType.Play.Server.RESPAWN,
+            PacketType.Play.Server.JOIN_GAME);
+
+    private static final String ATTR_SCALE = "minecraft:scale";
+    private static final String ATTR_REACH = "minecraft:entity_interaction_range";
+
+    /**
+     * 相對移動。26.3 起可能是「分段位移」：每一段都是客戶端會經過的位置（例如跳躍的弧線），逐段記錄；
+     * 只記起點與終點會漏掉中間較高 / 較遠的位置。
+     */
+    private static void moveRelative(clre20.zeroSentinel.check.reach.EntityTracker tracker, int id,
+                                     com.github.retrooper.packetevents.protocol.vector.vecdelta.VecDelta delta,
+                                     double dx, double dy, double dz, long now) {
+        if (delta instanceof com.github.retrooper.packetevents.protocol.vector.vecdelta.SteppedVecDelta stepped
+                && stepped.getStepCount() > 0) {
+            for (var step : stepped.steps()) {
+                tracker.moveRelative(id, step.dx(), step.dy(), step.dz(), now);
+            }
+        } else {
+            tracker.moveRelative(id, dx, dy, dz, now);
+        }
+    }
+
+    /** 追蹤客戶端看得到的實體（只在該玩家的 netty 執行緒） */
+    private void trackEntity(PacketSendEvent event, PacketType.Play.Server type, PlayerData d) {
+        var tracker = d.entities();
+        long now = System.nanoTime();
+        switch (type) {
+            case SPAWN_ENTITY -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity(event);
+                var pos = w.getPosition();
+                tracker.spawn(w.getEntityId(), w.getEntityType().getName().toString(), pos.getX(), pos.getY(), pos.getZ(), now);
+            }
+            case ENTITY_RELATIVE_MOVE -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove(event);
+                moveRelative(tracker, w.getEntityId(), w.getDelta(), w.getDeltaX(), w.getDeltaY(), w.getDeltaZ(), now);
+            }
+            case ENTITY_RELATIVE_MOVE_AND_ROTATION -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMoveAndRotation(event);
+                moveRelative(tracker, w.getEntityId(), w.getDelta(), w.getDeltaX(), w.getDeltaY(), w.getDeltaZ(), now);
+            }
+            case ENTITY_TELEPORT -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport(event);
+                var pos = w.getPosition();
+                var f = w.getRelativeFlags();
+                tracker.teleport(w.getEntityId(), pos.getX(), pos.getY(), pos.getZ(),
+                        f.has(com.github.retrooper.packetevents.protocol.teleport.RelativeFlag.X),
+                        f.has(com.github.retrooper.packetevents.protocol.teleport.RelativeFlag.Y),
+                        f.has(com.github.retrooper.packetevents.protocol.teleport.RelativeFlag.Z), now);
+            }
+            case ENTITY_POSITION_SYNC -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync(event);
+                var path = w.getPosition();
+                if (path instanceof com.github.retrooper.packetevents.protocol.vector.positionpath.SteppedPositionPath stepped) {
+                    // 26.3：分段路徑，每一段都是客戶端可能看到的位置
+                    for (var step : stepped.getSteps()) {
+                        tracker.moveAbsolute(w.getId(), step.x(), step.y(), step.z(), now);
+                    }
+                } else if (path != null) {
+                    var pos = path.getEndPosition();
+                    tracker.moveAbsolute(w.getId(), pos.getX(), pos.getY(), pos.getZ(), now);
+                } else {
+                    var pos = w.getValues().getPosition();
+                    tracker.moveAbsolute(w.getId(), pos.getX(), pos.getY(), pos.getZ(), now);
+                }
+            }
+            case DESTROY_ENTITIES -> {
+                for (int id : new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities(event).getEntityIds()) {
+                    tracker.remove(id);
+                }
+            }
+            case SET_PASSENGERS -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPassengers(event);
+                tracker.passengers(w.getEntityId(), w.getPassengers());
+            }
+            case UPDATE_ATTRIBUTES -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes(event);
+                boolean self = w.getEntityId() == d.entityId();
+                for (var prop : w.getProperties()) {
+                    String key = prop.getAttribute().getName().toString();
+                    boolean plain = prop.getModifiers().isEmpty();
+                    if (self && ATTR_REACH.equals(key)) {
+                        tracker.setCustomReach(!plain || Math.abs(prop.getValue() - 3.0) > 1e-6);
+                    } else if (!self && ATTR_SCALE.equals(key)) {
+                        tracker.scale(w.getEntityId(), plain ? prop.getValue() : Double.NaN);
+                    }
+                }
+            }
+            case RESPAWN, JOIN_GAME -> tracker.clear();
+            default -> {
+                // 不會到這裡
             }
         }
     }

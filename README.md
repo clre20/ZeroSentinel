@@ -20,6 +20,7 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
   * 每條規則的處理（只通知 / 警告 / 踢出）都能在 `checks.packets.actions` 調整，或在 `checks.packets.disabled` 關閉。
   * 基岩版一律只通知（封包由 Geyser 產生），防崩服的封包照樣擋下；異常封包類預設不檢查基岩版。
   * 正式服兩週觀察：所有正常玩家 0 次觸發（只抓到合法模組的規則已在 1.3.0 移除）。
+  * 座標 NaN、過大的書本與告示牌，Paper 本身也會直接拒絕並斷線；經 ViaVersion 連入的舊版客戶端在非創造模式時，創造物品欄封包會被 ViaVersion 丟掉。ZeroSentinel 負責其餘情況並留下事件紀錄。
 * **Timer 加速檢查（實驗中，只通知管理員）**：
   * 客戶端每個遊戲 tick 結束都會回報，累計起來的時間不可能比真實時間快；快超過 1 秒就判定為加速。
   * 以 PING 回應作為客戶端時鐘，網路或伺服器停頓後封包一次湧入不會被當成加速；客戶端卡頓後補跑的 tick 也不會。伺服器停頓、進服、切換世界、重生後的寬限時間內不檢查。
@@ -36,6 +37,21 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
   * 伺服器 TPS 過低時暫停處罰，只記錄並通知管理員。
 * **伺服器停頓偵測**：
   * 獨立的看門狗執行緒偵測整個伺服器的停頓（例如 GC），停頓後的寬限時間內不累積違規，並在後台記錄停頓長度。
+* **PING 未回應檢查（實驗中，只通知管理員）**：
+  * 客戶端還在正常送出遊戲封包，卻超過 30 秒沒有回應伺服器的 PING（故意不回就能躲過 Timer 檢查），判定為異常並通知管理員。
+  * 原版客戶端每個 tick 都會處理 PING；正式服 142 份錄製中最久只等了 7 秒。客戶端卡頓剛恢復的情況另有保險（要連續 100 個 tick 都沒回應才判定）。
+* **攻擊距離（Reach）檢查（實驗中，只通知管理員）**：
+  * 追蹤每位玩家客戶端看得到的實體位置（含 26.3 的分段位移，跳躍弧線的每個點都記），攻擊時計算「攻擊者眼睛到目標碰撞箱的最短距離」，超過 3.1 格就通知管理員並自動錄製。
+  * 延遲與移動插值都算進去：以最後一次確認收到的 PING 為準，目標在那之後可能出現的每個位置（含兩點之間）都取最近的，所以網路延遲不會造成誤判；戰鬥中（10 秒內攻擊過）PING 改為每 0.1 秒一次，能確定的攻擊更多。無法確定時（實體出生在記錄之前、目標坐在坐騎上、自己騎乘、創造模式、互動距離被修改、剛被傳送、客戶端剛卡頓）一律不判定。
+  * 基岩版另用寬鬆上限 4.5 格，並再多放寬 1 秒的目標位置。
+* **攻擊視線（Hitboxes）檢查（實驗中，只通知管理員）**：
+  * 攻擊的那個 tick 結束時，檢查視線是否打中目標：視角取攻擊當下到這個 tick 送出的視角之間（含插值）、眼睛取最近兩個位置與站立 / 潛行 / 游泳三種高度，只要有一條打中任一個可能的碰撞箱（放寬 0.1 格）就算合法。專打不看目標的殺戮光環。
+* **封包順序檢查（實驗中，只通知管理員）**：
+  * 原版客戶端每個 tick 內的攻擊、揮手、互動、挖掘、使用物品、按鍵、疾跑 / 潛行一定在移動封包之前送出；外掛常在移動之後才插入攻擊。正式服 342 份錄製、25,718 個操作封包 0 次觸發；把攻擊延到移動之後，534 次中 530 次觸發。
+* **實測（測試服，測試客戶端）**：30 人（26 Java＋4 基岩版）在平台上走動並互相攻擊 5 分鐘、約 3,300 次攻擊（含網路延遲、卡頓情境）：以上三項 0 誤判；遠距離、不看目標、移動後才攻擊、基岩版 6 格外攻擊都會通知。ZeroSentinel 合計約佔 1 個 CPU 核心的 3.6%（全部在網路執行緒），TPS 20。
+* **效能統計 `/zs perf`**：
+  * 列出錄製、客戶端回報、封包檢查、送出 PING 各段每秒處理幾次、平均與最高耗時、約佔多少 CPU；抽樣量測，成本極低。
+  * 實測 32 人在線（26 Java＋4 基岩版＋2 作弊測試客戶端）：合計約佔 1 個 CPU 核心的 1.4%，全部在網路執行緒，TPS 維持 20、MSPT 約 9～11。
 * **版本統計**：
   * `/zs versions` 列出線上玩家使用的各個 Java 版本與人數，以及基岩版人數。
 * **封包錄製（黑盒子）**：
@@ -92,6 +108,7 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
 | `/zs verdict <事件ID或錯誤碼> <legit\|cheat> [備註]` | 判定事件為合法或作弊（合法時自動退還扣分） | 遊戲內 / 控制台 | `zerosentinel.verdict` | OP |
 | `/zs verdict player <玩家> <legit\|cheat> [備註]` | 一次判定該玩家所有未判定的事件（可離線） | 遊戲內 / 控制台 | `zerosentinel.verdict` | OP |
 | `/zs versions` | 統計線上玩家使用的版本 | 遊戲內 / 控制台 | `zerosentinel.versions` | OP |
+| `/zs perf [reset]` | 查看各段封包處理耗時（`reset` 歸零重新統計） | 遊戲內 / 控制台 | `zerosentinel.perf` | OP |
 | `/zs trust` | 查看自己的信用點數 | 僅限玩家 | `zerosentinel.trust` | 所有人 |
 | `/zs trust <玩家>` | 查看玩家的信用點數（可離線） | 遊戲內 / 控制台 | `zerosentinel.trust.admin` | OP |
 | `/zs trust <玩家> <set\|add\|take> <數值> [原因]` | 修改玩家的信用點數（可離線，會留下紀錄） | 遊戲內 / 控制台 | `zerosentinel.trust.admin` | OP |
@@ -157,6 +174,13 @@ java -jar ZeroSentinel-1.1.1.jar test 題庫資料夾
 | `checks.client-frozen.enabled` / `kick-after-seconds` | 客戶端卡住時踢出（不扣信用） / 幾秒後踢出 | `true` / `60` |
 | `checks.timer.enabled` / `check-bedrock` / `check-legacy-clients` | Timer 檢查 / 檢查基岩版 / 檢查 1.21.2 以前的客戶端 | `true` / `false` / `false` |
 | `checks.timer.max-ahead-ms` / `alert-interval-seconds` | 客戶端最多可超前的時間 / 同一玩家通知間隔 | `1000` / `10` |
+| `checks.transaction-timeout.enabled` / `timeout-seconds` / `alert-interval-seconds` | PING 未回應檢查 / 判定秒數 / 通知間隔 | `true` / `30` / `30` |
+| `checks.reach.enabled` / `max-distance` / `hitbox-expand` / `alert-interval-seconds` | 攻擊距離檢查 / 距離上限（格）/ 碰撞箱放寬 / 通知間隔 | `true` / `3.1` / `0.0` / `10` |
+| `checks.reach.combat-transaction-interval-ms` | 戰鬥中的 PING 間隔（毫秒） | `100` |
+| `checks.reach.bedrock.enabled` / `max-distance` / `extra-latency-ms` | 基岩版攻擊距離 / 上限 / 額外放寬 | `true` / `4.5` / `1000` |
+| `checks.hitboxes.enabled` / `expand` / `debug` | 攻擊視線檢查 / 碰撞箱放寬 / 印出判定資料 | `true` / `0.1` / `false` |
+| `checks.packet-order.enabled` / `check-legacy-clients` | 封包順序檢查 / 檢查舊版客戶端 | `true` / `false` |
+| `perf.enabled` | `/zs perf` 耗時統計 | `true` |
 | `checks.packets.enabled` / `check-bedrock` / `cancel` | 封包層檢查 / 檢查基岩版 / 取消防崩服封包 | `true` / `false` / `true` |
 | `checks.packets.actions.<規則>` | 每條規則的處理：`alert` / `warn` / `kick` | 防崩服 `kick`、異常 `warn`、重複疾跑 `alert` |
 | `checks.packets.crash.*` | 踢出次數 / 次數歸零秒數 / 再犯分鐘 / 每次扣分 / 踢出扣分 | `3` / `30` / `30` / `10` / `30` |
@@ -196,6 +220,7 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
   * Each rule's action (alert / warn / kick) is configurable under `checks.packets.actions`, or a rule can be turned off in `checks.packets.disabled`.
   * Bedrock players are always alert-only (their packets come from Geyser) while crash packets are still blocked; bad-packet rules skip Bedrock by default.
   * Two weeks of production observation: zero hits from legitimate players (the only rule that caught legitimate mods was removed in 1.3.0).
+  * Paper itself also rejects NaN positions and oversized books and signs, and ViaVersion drops creative-inventory packets from older clients outside creative mode; ZeroSentinel covers the rest and keeps an event record.
 * **Timer check (experimental, alerts only)**:
   * Every client tick end is counted as 50 ms; the client's clock can never run ahead of real time, so running more than 1 second ahead is flagged as timer/speed.
   * PING replies are used as the client clock, so packet bursts after network or server stalls, and catch-up ticks after a client freeze, are not mistaken for speed; skipped during stall, join, world-change and respawn grace periods.
@@ -212,6 +237,21 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
   * Punishments pause when TPS is low; violations are only logged and reported to staff.
 * **Server stall detection**:
   * A dedicated watchdog thread detects whole-server stalls (e.g. GC) and ignores violations during the grace period afterwards.
+* **Unanswered PING check (experimental, alerts only)**:
+  * A client that keeps sending gameplay packets but has not answered the server's PING for over 30 seconds (withholding replies would blind the timer check) is reported to staff.
+  * Vanilla clients answer PINGs every tick; the longest wait across 142 production recordings was 7 seconds. A client just recovering from a freeze is covered too (100 consecutive ticks without a reply are required).
+* **Reach check (experimental, alerts only)**:
+  * Tracks the entities each client can see (including 26.3 stepped deltas, so every point of a jump arc is kept) and, on every attack, measures the shortest distance from the attacker's eyes to the target's hitbox; anything beyond 3.1 blocks alerts staff and starts a recording.
+  * Latency and interpolation are accounted for: every position the target may have had on the client since the last acknowledged PING (including points in between) is considered. During combat (an attack within 10 s) PINGs are sent every 0.1 s so more attacks can be judged. Anything uncertain (entity spawned before tracking, target riding, attacker riding, creative mode, modified interaction range, just teleported, client just stalled) is skipped.
+  * Bedrock players use a looser 4.5-block limit plus one extra second of target positions.
+* **Hitboxes check (experimental, alerts only)**:
+  * At the end of the attacking tick, checks that the line of sight hit the target: rotations between the moment of the attack and the rotation sent that tick (interpolated), the last two eye positions and standing / sneaking / swimming eye heights; any ray hitting any possible hitbox (expanded by 0.1) is legitimate. Catches kill auras that do not aim.
+* **Packet order check (experimental, alerts only)**:
+  * Vanilla clients always send attacks, swings, interactions, digging, item use, input and sprint/sneak before the movement packet of a tick; cheats often inject attacks after it. 342 production recordings with 25,718 such packets never triggered it; attacks moved after the movement packet were caught 530 of 534 times.
+* **Testing (test server, scripted clients)**: 30 players (26 Java + 4 Bedrock) moving and fighting for 5 minutes, ~3,300 attacks including lag and freeze scenarios: 0 false flags across the three checks; long reach, not aiming, attacking after movement and Bedrock hits from 6 blocks were all reported. ZeroSentinel used ~3.6% of one CPU core in total (all on network threads); TPS 20.
+* **Performance stats `/zs perf`**:
+  * Shows calls per second, average and peak time, and approximate CPU share for recording, client reporting, packet checks and PING sending; sampled, with negligible overhead.
+  * Measured with 32 players online (26 Java + 4 Bedrock + 2 cheat test clients): about 1.4% of one CPU core in total, all on network threads; TPS stayed at 20 with ~9–11 ms MSPT.
 * **Version statistics**:
   * `/zs versions` lists online players by Java version plus the Bedrock count.
 * **Packet recording (black box)**:
@@ -268,6 +308,7 @@ The primary command for this plugin is `/zerosentinel`.
 | `/zs verdict <eventId\|code> <legit\|cheat> [note]` | Mark an event legit or cheat (legit refunds deducted points) | In-game / Console | `zerosentinel.verdict` | OP |
 | `/zs verdict player <player> <legit\|cheat> [note]` | Judge all of a player's unjudged events at once (offline OK) | In-game / Console | `zerosentinel.verdict` | OP |
 | `/zs versions` | Count online players by version | In-game / Console | `zerosentinel.versions` | OP |
+| `/zs perf [reset]` | Show packet-processing cost per stage (`reset` starts over) | In-game / Console | `zerosentinel.perf` | OP |
 | `/zs trust` | Show your own trust score | Player only | `zerosentinel.trust` | Everyone |
 | `/zs trust <player>` | Show a player's trust score (offline OK) | In-game / Console | `zerosentinel.trust.admin` | OP |
 | `/zs trust <player> <set\|add\|take> <value> [reason]` | Change a player's trust score (offline OK, logged) | In-game / Console | `zerosentinel.trust.admin` | OP |
