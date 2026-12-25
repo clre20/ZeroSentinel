@@ -276,6 +276,17 @@ movement:
     enabled: true
     # 偏差 ≥ 0.001 時在後台印出預測與回報（每位玩家每秒最多 5 行），測試用
     debug: false
+  # 移動檢查（experimental，只通知）：每個 tick 的偏差 ≥ min-offset 就累積到緩衝，緩衝每 tick 乘上 decay，
+  # 超過 buffer-limit 建立事件（分類 Movement）並通知管理員。不扣信用、不警告、不踢出、不回拉
+  check:
+    enabled: true
+    # 忽略比這個小的偏差（格）。原版客戶端實測偏差 < 0.000001
+    min-offset: 0.001
+    # 每 tick 緩衝乘上的係數（0.5～0.999）；0.98 約 35 tick 衰減一半
+    decay: 0.98
+    # 緩衝上限（格）；例如每 tick 偏差 0.08 約 14 tick 會通知
+    buffer-limit: 1.0
+    alert-interval-seconds: 10
 
 perf:
   enabled: true

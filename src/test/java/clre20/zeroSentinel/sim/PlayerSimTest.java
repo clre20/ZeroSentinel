@@ -11,7 +11,7 @@ class PlayerSimTest {
     /** 0 = 空氣、1 = 完整方塊、2 = 半磚（下半） */
     @BeforeAll
     static void table() {
-        BlockShapes.setForTest(new double[][]{{}, {0, 0, 0, 1, 1, 1}, {0, 0, 0, 1, 0.5, 1}}, new byte[3]);
+        BlockShapes.setForTest(new double[][]{{}, {0, 0, 0, 1, 1, 1}, {0, 0, 0, 1, 0.5, 1}}, new int[3]);
     }
 
     /** y = 63 以下是地面；可另外放方塊 */
@@ -105,7 +105,7 @@ class PlayerSimTest {
         in.forward = true;
         in.shift = true;
         s.prevShift = true;
-        s.crouchPose = true;
+        s.pose = PlayerSim.POSE_CROUCHING;
         // 只有 z ≤ 3 有地面
         BlockSource w = (x, y, z) -> y <= 63 && z <= 3 ? 1 : 0;
         for (int t = 0; t < 80; t++) {

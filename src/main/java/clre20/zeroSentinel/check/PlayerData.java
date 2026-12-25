@@ -46,6 +46,7 @@ public final class PlayerData {
     final AlertThrottle reachAlerts = new AlertThrottle();
     final AlertThrottle bedrockReachAlerts = new AlertThrottle();
     final AlertThrottle hitboxAlerts = new AlertThrottle();
+    final AlertThrottle movementAlerts = new AlertThrottle();
     final AlertThrottle postAlerts = new AlertThrottle();
 
     public clre20.zeroSentinel.check.reach.EntityTracker entities() {

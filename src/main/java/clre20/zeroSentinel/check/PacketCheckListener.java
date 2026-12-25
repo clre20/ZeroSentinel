@@ -130,8 +130,12 @@ public final class PacketCheckListener {
             if (client == PacketType.Play.Client.PONG) {
                 int id = new WrapperPlayClientPong(event).getId();
                 if (TransactionState.isOurs(id)) {
-                    if (d.transaction().onPong(id, System.nanoTime()) >= 0) {
+                    long seq = d.transaction().onPong(id, System.nanoTime());
+                    if (seq >= 0) {
                         d.timer().onClock(d.transaction().lastAckSentNanos());
+                        if (c.isMovementEnabled()) {
+                            movementCheck.onAck(d, seq);
+                        }
                     }
                     // 自己送出的 PING 的回應，不需要交給伺服器
                     event.setCancelled(true);
@@ -611,12 +615,13 @@ public final class PacketCheckListener {
                 // 緊接著送一個 PING：客戶端回應它，就代表已收到新的權限
                 event.getTasksAfterSend().add(() -> transactions.send(d));
             } else {
-                int teleportId = new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId();
+                WrapperPlayServerPlayerPositionAndLook tw = new WrapperPlayServerPlayerPositionAndLook(event);
+                int teleportId = tw.getTeleportId();
                 d.packets().onTeleportSent(teleportId);
                 d.setLastTeleportSentNanos(System.nanoTime());
                 d.combat().resetPositions();
                 if (plugin.getConfigManager().isMovementEnabled()) {
-                    movementCheck.onTeleport(d, teleportId);
+                    movementCheck.onTeleport(d, teleportId, tw);
                 }
             }
         } catch (RuntimeException ignored) {
@@ -633,12 +638,24 @@ public final class PacketCheckListener {
             PacketType.Play.Client.PLAYER_POSITION, PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION,
             PacketType.Play.Client.PLAYER_ROTATION, PacketType.Play.Client.PLAYER_FLYING, PacketType.Play.Client.USE_ITEM,
             PacketType.Play.Client.HELD_ITEM_CHANGE, PacketType.Play.Client.PLAYER_DIGGING, PacketType.Play.Client.PLAYER_ABILITIES,
-            PacketType.Play.Client.TELEPORT_CONFIRM);
+            PacketType.Play.Client.TELEPORT_CONFIRM, PacketType.Play.Client.VEHICLE_MOVE);
 
     private static final java.util.Set<PacketTypeCommon> MOVE_SERVER = java.util.Set.of(
             PacketType.Play.Server.UPDATE_ATTRIBUTES, PacketType.Play.Server.ENTITY_EFFECT,
             PacketType.Play.Server.REMOVE_ENTITY_EFFECT, PacketType.Play.Server.ENTITY_VELOCITY,
-            PacketType.Play.Server.EXPLOSION, PacketType.Play.Server.RESPAWN, PacketType.Play.Server.JOIN_GAME);
+            PacketType.Play.Server.EXPLOSION, PacketType.Play.Server.RESPAWN, PacketType.Play.Server.JOIN_GAME,
+            PacketType.Play.Server.ENTITY_METADATA, PacketType.Play.Server.SET_SLOT, PacketType.Play.Server.WINDOW_ITEMS,
+            PacketType.Play.Server.SET_PLAYER_INVENTORY, PacketType.Play.Server.SPAWN_ENTITY, PacketType.Play.Server.DESTROY_ENTITIES,
+            PacketType.Play.Server.HELD_ITEM_CHANGE, PacketType.Play.Server.VEHICLE_MOVE);
+
+    private static boolean isRiptide(com.github.retrooper.packetevents.protocol.item.ItemStack it) {
+        return it != null && it.getType() == com.github.retrooper.packetevents.protocol.item.type.ItemTypes.TRIDENT
+                && it.getEnchantmentLevel(com.github.retrooper.packetevents.protocol.item.enchantment.type.EnchantmentTypes.RIPTIDE) > 0;
+    }
+
+    private static boolean isLeatherBoots(com.github.retrooper.packetevents.protocol.item.ItemStack it) {
+        return it != null && it.getType() == com.github.retrooper.packetevents.protocol.item.type.ItemTypes.LEATHER_BOOTS;
+    }
 
     /** 移動模擬：玩家自己的屬性、效果、速度、重生 */
     private void trackMovement(PacketSendEvent event, PacketType.Play.Server type, PlayerData d) {
@@ -646,28 +663,173 @@ public final class PacketCheckListener {
             case UPDATE_ATTRIBUTES -> {
                 var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes(event);
                 if (w.getEntityId() == d.entityId()) {
-                    movementCheck.onAttributes(d, w);
+                    movementCheck.onAttributes(d, w, d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
                 }
             }
             case ENTITY_EFFECT -> {
                 var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEffect(event);
                 if (w.getEntityId() == d.entityId()) {
-                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), w.getEffectAmplifier(), true);
+                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), w.getEffectAmplifier(), true, d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
                 }
             }
             case REMOVE_ENTITY_EFFECT -> {
                 var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRemoveEntityEffect(event);
                 if (w.getEntityId() == d.entityId()) {
-                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), 0, false);
+                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), 0, false, d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
                 }
             }
             case ENTITY_VELOCITY -> {
-                if (new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity(event).getEntityId() == d.entityId()) {
-                    movementCheck.onVelocity(d);
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity(event);
+                if (w.getEntityId() != d.entityId() && w.getEntityId() == d.entities().ridingId()) {
+                    // 坐騎被推動：下一個 tick 重新同步
+                    movementCheck.onVehicleMoveSent(d);
+                }
+                if (w.getEntityId() == d.entityId()) {
+                    var v = w.getVelocity();
+                    movementCheck.onVelocity(d, v.getX(), v.getY(), v.getZ(), d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
                 }
             }
-            case EXPLOSION -> movementCheck.onVelocity(d);
+            case EXPLOSION -> {
+                var kb = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerExplosion(event).getKnockback();
+                if (kb != null) {
+                    movementCheck.onExplosionPush(d, kb.getX(), kb.getY(), kb.getZ(), d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
+                }
+            }
             case RESPAWN, JOIN_GAME -> movementCheck.onRespawn(d);
+            case SET_SLOT -> {
+                // 玩家背包（視窗 0）第 8 格是腳部裝備：皮革靴可以站在細雪上
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot(event);
+                if (w.getWindowId() == 0 && w.getSlot() == 8) {
+                    d.movement().sim.leatherBoots = isLeatherBoots(w.getItem());
+                } else if (w.getWindowId() == 0 && w.getSlot() >= 36 && w.getSlot() <= 44) {
+                    d.movement().riptideHotbar[w.getSlot() - 36] = isRiptide(w.getItem());
+                } else if (w.getWindowId() == 0 && w.getSlot() == 45) {
+                    d.movement().riptideOffhand = isRiptide(w.getItem());
+                }
+            }
+            case WINDOW_ITEMS -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(event);
+                var items = w.getItems();
+                if (w.getWindowId() == 0 && items.size() > 8) {
+                    MovementState m = d.movement();
+                    m.sim.leatherBoots = isLeatherBoots(items.get(8));
+                    for (int i = 0; i < 9 && 36 + i < items.size(); i++) {
+                        m.riptideHotbar[i] = isRiptide(items.get(36 + i));
+                    }
+                    if (items.size() > 45) {
+                        m.riptideOffhand = isRiptide(items.get(45));
+                    }
+                }
+            }
+            case SET_PLAYER_INVENTORY -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPlayerInventory(event);
+                if (w.getSlot() == 36) {
+                    d.movement().sim.leatherBoots = isLeatherBoots(w.getStack());
+                } else if (w.getSlot() >= 0 && w.getSlot() < 9) {
+                    d.movement().riptideHotbar[w.getSlot()] = isRiptide(w.getStack());
+                } else if (w.getSlot() == 40) {
+                    d.movement().riptideOffhand = isRiptide(w.getStack());
+                }
+            }
+            case VEHICLE_MOVE -> movementCheck.onVehicleMoveSent(d);
+            case HELD_ITEM_CHANGE -> {
+                int slot = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHeldItemChange(event).getSlot();
+                if (slot >= 0 && slot < 9) {
+                    d.movement().heldSlot = slot;
+                }
+            }
+            case SPAWN_ENTITY -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity(event);
+                if (w.getEntityType() == com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.FIREWORK_ROCKET) {
+                    d.movement().rocketSpawned(w.getEntityId());
+                }
+            }
+            case DESTROY_ENTITIES -> {
+                MovementState m = d.movementOrNull();
+                if (m == null) {
+                    return;
+                }
+                boolean any = false;
+                long seq = d.transaction().peekNextSeq();
+                for (int id : new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities(event).getEntityIds()) {
+                    any |= m.rocketRemoved(id, seq);
+                }
+                if (any) {
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
+                }
+            }
+            case ENTITY_METADATA -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata(event);
+                if (w.getEntityId() != d.entityId()) {
+                    // 綁在玩家身上的煙火（index 9 = 綁定的實體 ID）：鞘翅飛行時每 tick 推進
+                    MovementState m = d.movementOrNull();
+                    if (m != null && m.isRocket(w.getEntityId())) {
+                        for (var e : w.getEntityMetadata()) {
+                            if (e.getIndex() == 9 && e.getValue() instanceof java.util.Optional<?> o && o.isPresent() && o.get() instanceof Integer target
+                                    && target == d.entityId()) {
+                                m.rocketAttached(w.getEntityId(), d.transaction().peekNextSeq());
+                                event.getTasksAfterSend().add(() -> transactions.send(d));
+                            }
+                        }
+                    }
+                    // 駱駝：姿勢變更（index 20，Long）；玩家坐的駱駝：衝刺旗標（index 19）
+                    if (d.entities().mountType(w.getEntityId()) == 4) {
+                        boolean ridden = w.getEntityId() == d.entities().ridingId();
+                        for (var e : w.getEntityMetadata()) {
+                            if (e.getIndex() == 20 && e.getValue() instanceof Long pose) {
+                                d.entities().camelPose(w.getEntityId(), pose, System.nanoTime());
+                            } else if (ridden && e.getIndex() == 19 && e.getValue() instanceof Boolean) {
+                                movementCheck.onMountDash(d, d.transaction().peekNextSeq());
+                                event.getTasksAfterSend().add(() -> transactions.send(d));
+                            }
+                        }
+                    }
+                    // 玩家坐的馬類：旗標（index 18，站立 = 32）
+                    if (w.getEntityId() == d.entities().ridingId() && d.entities().mountType(w.getEntityId()) == 1) {
+                        for (var e : w.getEntityMetadata()) {
+                            if (e.getIndex() == 18 && e.getValue() instanceof Byte flags) {
+                                movementCheck.onMountFlags(d, (flags & 32) != 0, d.transaction().peekNextSeq());
+                                event.getTasksAfterSend().add(() -> transactions.send(d));
+                            }
+                        }
+                    }
+                    // 玩家坐的豬：加速時間（index 18）
+                    if (w.getEntityId() == d.entities().ridingId() && d.entities().mountType(w.getEntityId()) == 2) {
+                        for (var e : w.getEntityMetadata()) {
+                            if (e.getIndex() == 18 && e.getValue() instanceof Integer total) {
+                                movementCheck.onMountBoost(d, total, d.transaction().peekNextSeq());
+                                event.getTasksAfterSend().add(() -> transactions.send(d));
+                            }
+                        }
+                    }
+                    return;
+                }
+                // 客戶端會套用伺服器送來的自己的游泳旗標與姿勢（覆蓋自己算的），要等它處理完才生效
+                int swimming = -1, fallFlying = -1, pose = -1;
+                for (var e : w.getEntityMetadata()) {
+                    if (e.getIndex() == 0 && e.getValue() instanceof Byte b) {
+                        swimming = (b & 0x10) != 0 ? 1 : 0;
+                        fallFlying = (b & 0x80) != 0 ? 1 : 0;
+                    } else if (e.getIndex() == 6 && e.getValue() instanceof com.github.retrooper.packetevents.protocol.entity.pose.EntityPose ep) {
+                        pose = switch (ep) {
+                            case STANDING -> clre20.zeroSentinel.sim.PlayerSim.POSE_STANDING;
+                            case CROUCHING -> clre20.zeroSentinel.sim.PlayerSim.POSE_CROUCHING;
+                            case SWIMMING -> clre20.zeroSentinel.sim.PlayerSim.POSE_SWIMMING;
+                            case FALL_FLYING -> clre20.zeroSentinel.sim.PlayerSim.POSE_FALL_FLYING;
+                            default -> 3;
+                        };
+                    }
+                }
+                if (swimming >= 0 || pose >= 0) {
+                    movementCheck.onSelfMetadata(d, swimming, fallFlying, pose, d.transaction().peekNextSeq());
+                    event.getTasksAfterSend().add(() -> transactions.send(d));
+                }
+            }
             default -> {
             }
         }
@@ -777,6 +939,13 @@ public final class PacketCheckListener {
         var tracker = d.entities();
         long now = System.nanoTime();
         switch (type) {
+            case VEHICLE_MOVE -> movementCheck.onVehicleMoveSent(d);
+            case HELD_ITEM_CHANGE -> {
+                int slot = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHeldItemChange(event).getSlot();
+                if (slot >= 0 && slot < 9) {
+                    d.movement().heldSlot = slot;
+                }
+            }
             case SPAWN_ENTITY -> {
                 var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity(event);
                 var pos = w.getPosition();
@@ -834,6 +1003,18 @@ public final class PacketCheckListener {
                         tracker.setCustomReach(!plain || Math.abs(prop.getValue() - 3.0) > 1e-6);
                     } else if (!self && ATTR_SCALE.equals(key)) {
                         tracker.scale(w.getEntityId(), plain ? prop.getValue() : Double.NaN);
+                    } else if (!self) {
+                        int which = switch (key) {
+                            case "minecraft:movement_speed" -> 0;
+                            case "minecraft:jump_strength" -> 1;
+                            case "minecraft:gravity" -> 2;
+                            case "minecraft:flying_speed" -> 3;
+                            case "minecraft:step_height" -> 4;
+                            default -> -1;
+                        };
+                        if (which >= 0) {
+                            tracker.horseAttribute(w.getEntityId(), which, MovementCheck.attributeValue(prop, false));
+                        }
                     }
                 }
             }

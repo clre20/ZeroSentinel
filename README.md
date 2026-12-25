@@ -55,8 +55,17 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
   * 錄製檔開頭會存入玩家周圍的方塊（預設半徑 2 個區塊），錄製檔可以離線重跑。
   * 管理員可用 `/zs debug world <玩家> [半徑]`（需開啟 `debug.enabled`）比對副本與伺服器世界。實測 30 人同時在線全部一致；每位玩家約 5 MB（視距 7）。
 * **移動模擬（開發中，只記錄偏差）**：
-  * 照 26.x 原版程式碼移植的地面 / 空中移動（按鍵、潛行減速與邊緣不掉落、疾跑、跳躍、摩擦與 26.x 的摩擦 / 空氣阻力屬性、重力、方塊速度與跳躍倍率、碰撞與台階），每個 tick 預測位置並與客戶端回報比對。只模擬 26.1 以上的 Java 客戶端；液體、攀爬、特殊方塊、飛行、鞘翅、坐騎、被擊退時暫不模擬。
-  * 目前不做任何判定；`/zs debug move <玩家>` 查看偏差分布。測試服 8 個測試客戶端在障礙場（半磚、樓梯、柵欄、牆、冰、靈魂沙、雪層、活板門）約 15,000 個 tick，約 97% 偏差 < 0.0001 格，其餘逐筆確認是測試客戶端本身的物理與原版不同。
+  * 照 26.x 原版程式碼移植，每個 tick 預測位置並與客戶端回報比對：
+    * 地面 / 空中：按鍵、潛行減速與邊緣不掉落、疾跑、跳躍、摩擦與 26.x 的摩擦 / 空氣阻力屬性、重力、方塊速度與跳躍倍率、碰撞與台階。
+    * 水與岩漿：流動推力、游泳、水中跳躍與下沉、跳出水面、深海漫遊、海豚的恩典、游泳 / 爬行姿勢。
+    * 環境方塊：梯子、藤蔓、鷹架、蜘蛛網、甜莓叢、細雪（含皮革靴）、蜂蜜塊、泡泡柱、黏液塊與床的反彈。
+    * 外力：擊退、爆炸與風彈、鞘翅滑翔、煙火推進。
+    * 坐騎（玩家控制的）：船與竹筏、馬類（馬、驢、騾、骷髏馬、殭屍馬，含蓄力跳躍與後腳站立）、豬（胡蘿蔔釣竿與加速）、快樂惡魂（挽具）、駱駝（衝刺與疾跑加速）。
+  * 伺服器送來的屬性、效果、擊退、游泳 / 鞘翅 / 姿勢、傳送、煙火，都等客戶端確實收到（PING 確認）才套用，不用跳過不判定；確認還在路上時兩種情況都試（transaction 夾擊）。
+  * 只模擬 26.1 以上的 Java 客戶端；創造飛行、旁邊有實體推擠、激流三叉戟衝刺時暫不模擬；熾足獸、礦車、鸚鵡螺不模擬；馬在水中或梯子上、駱駝坐下或站起來的動畫中不模擬。
+  * **移動檢查（experimental，只通知）**：偏差 ≥ 0.001 格的 tick 累積到會衰減的緩衝，超過上限就建立事件（分類 Movement）、自動錄製並通知管理員。不扣信用、不警告、不踢出、不回拉。`/zs debug move <玩家>` 可查看偏差分布。
+  * 實測：原版客戶端在各種環境約 1 萬 tick 0 次通知；測試客戶端飛行約 1 秒內、水平加速 10% 約 9 秒內通知。
+  * 原版 26.3 客戶端在測試服實測（各種障礙物、水與岩漿、被擊退、風彈、鞘翅與煙火），數萬個 tick 偏差全部 < 0.000001 格（逐位相同）。
 * **效能統計 `/zs perf`**：
   * 列出錄製、客戶端回報、封包檢查、送出 PING 各段每秒處理幾次、平均與最高耗時、約佔多少 CPU；抽樣量測，成本極低。
   * 實測 32 人在線（26 Java＋4 基岩版＋2 作弊測試客戶端）：合計約佔 1 個 CPU 核心的 1.4%，全部在網路執行緒，TPS 維持 20、MSPT 約 9～11。
@@ -189,7 +198,8 @@ java -jar ZeroSentinel-1.1.1.jar test 題庫資料夾
 | `checks.hitboxes.enabled` / `expand` / `debug` | 攻擊視線檢查 / 碰撞箱放寬 / 印出判定資料 | `true` / `0.1` / `false` |
 | `checks.packet-order.enabled` / `check-legacy-clients` | 封包順序檢查 / 檢查舊版客戶端 | `true` / `false` |
 | `movement.world.enabled` / `max-chunks` / `snapshot-radius` | 世界副本 / 每人最多區塊柱 / 錄製快照半徑 | `true` / `1089` / `2` |
-| `movement.simulation.enabled` / `debug` | 移動模擬（只記錄）/ 後台印出偏差並自動錄製 | `true` / `false` |
+| `movement.simulation.enabled` / `debug` | 移動模擬 / 後台印出偏差並自動錄製 | `true` / `false` |
+| `movement.check.enabled` / `min-offset` / `decay` / `buffer-limit` / `alert-interval-seconds` | 移動檢查（只通知）：忽略的偏差、緩衝衰減、通知門檻、通知間隔 | `true` / `0.001` / `0.98` / `1.0` / `10` |
 | `perf.enabled` | `/zs perf` 耗時統計 | `true` |
 | `checks.packets.enabled` / `check-bedrock` / `cancel` | 封包層檢查 / 檢查基岩版 / 取消防崩服封包 | `true` / `false` / `true` |
 | `checks.packets.actions.<規則>` | 每條規則的處理：`alert` / `warn` / `kick` | 防崩服 `kick`、異常 `warn`、重複疾跑 `alert` |
@@ -265,8 +275,17 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
   * Recordings now start with a snapshot of the blocks around the player (radius 2 chunks by default) so they can be replayed offline.
   * Staff can compare a player's replica with the server world using `/zs debug world <player> [radius]` (requires `debug.enabled`). With 30 players online every compared block matched; about 5 MB per player at view distance 7.
 * **Movement simulation (in development, logging only)**:
-  * Ground / air movement ported from the 26.x game code (input, sneak slowdown and edge protection, sprinting, jumping, friction and the new 26.x friction / air drag attributes, gravity, block speed and jump factors, collisions and step-up) predicts every tick and compares with the client's reported position. Only 26.1+ Java clients; liquids, climbing, special blocks, flying, elytra, vehicles and knockback are skipped for now.
-  * No checks use it yet; `/zs debug move <player>` shows the offset distribution. On the test server 8 scripted clients ran ~15,000 ticks over an obstacle course (slabs, stairs, fences, walls, ice, soul sand, snow layers, trapdoors): ~97% of ticks were within 0.0001 blocks and every larger offset was traced to the scripted client's own physics differing from vanilla.
+  * Ported from the 26.x game code; every tick is predicted and compared with the client's reported position:
+    * Ground / air: input, sneak slowdown and edge protection, sprinting, jumping, friction and the 26.x friction / air drag attributes, gravity, block speed and jump factors, collisions and step-up.
+    * Water and lava: currents, swimming, jumping and sinking in liquids, jumping out of water, Depth Strider, Dolphin's Grace, swimming / crawling pose.
+    * Special blocks: ladders, vines, scaffolding, cobwebs, sweet berry bushes, powder snow (including leather boots), honey blocks, bubble columns, slime block and bed bounces.
+    * External forces: knockback, explosions and wind charges, elytra gliding, firework boosting.
+    * Player-controlled mounts: boats and rafts, horses (horse, donkey, mule, skeleton / zombie horse, including charged jumps and rearing), pigs (carrot on a stick and boosting), happy ghasts (harness), camels (dash and sprint bonus).
+  * Attributes, effects, knockback, swimming / elytra / pose, teleports and fireworks sent by the server are applied when the client has actually received them (confirmed with a PING); while the confirmation is still on its way both cases are tried (transaction sandwich).
+  * Only 26.1+ Java clients; creative flight, entity pushing and riptide dashes are skipped for now; striders, minecarts and nautiluses are not simulated; horses in water or on ladders and camels sitting down or standing up are skipped.
+  * **Movement check (experimental, alerts only)**: ticks with an offset of at least 0.001 blocks add to a decaying buffer; when it passes the limit an event (category Movement) is created, recorded and sent to admins. No trust loss, warnings, kicks or setbacks. `/zs debug move <player>` shows the offset distribution.
+  * Tested: the vanilla client produced 0 alerts over ~10,000 ticks in every environment; a test client flying was alerted within ~1 second and a 10% horizontal speed boost within ~9 seconds.
+  * With the vanilla 26.3 client on the test server (every obstacle type, water and lava, knockback, wind charges, elytra and fireworks), tens of thousands of ticks matched with offsets below 0.000001 blocks (bit-for-bit identical).
 * **Performance stats `/zs perf`**:
   * Shows calls per second, average and peak time, and approximate CPU share for recording, client reporting, packet checks and PING sending; sampled, with negligible overhead.
   * Measured with 32 players online (26 Java + 4 Bedrock + 2 cheat test clients): about 1.4% of one CPU core in total, all on network threads; TPS stayed at 20 with ~9–11 ms MSPT.

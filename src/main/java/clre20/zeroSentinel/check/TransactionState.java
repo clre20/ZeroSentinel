@@ -94,6 +94,11 @@ public final class TransactionState {
         return -1;
     }
 
+    /** 下一個要送出的 PING 的序號（在這之後送出的 PING 被回應，代表這之前的封包客戶端都處理了） */
+    public synchronized long peekNextSeq() {
+        return nextSeq;
+    }
+
     /** 進服時由伺服器狀態設定（已確定） */
     public synchronized void setConfirmed(boolean allowFly, boolean creative) {
         confirmedAllowFly = allowFly;

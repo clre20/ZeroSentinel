@@ -14,6 +14,22 @@ final class TrackedEntity {
     double scale = 1.0;
     /** 坐在其他實體上：位置由坐騎決定，不檢查 */
     boolean passenger;
+    /** 船或竹筏 */
+    boolean boat;
+    /** 馬類（馬、驢、騾、骷髏馬、殭屍馬）：玩家控制時模擬 */
+    boolean horse;
+    /** 豬（胡蘿蔔釣竿控制） */
+    boolean pig;
+    /** 快樂惡魂（成年） */
+    boolean ghast;
+    /** 駱駝：台階高度屬性、最後一次姿勢變更（負數 = 坐下）與收到的時間 */
+    boolean camel;
+    double stepHeight = 1.0;
+    long camelPose;
+    long camelPoseNanos;
+    double flyingSpeed = 0.05;
+    /** 馬類的屬性（伺服器送出的最新值） */
+    double moveSpeed = 0.225, jumpStrength = 0.7, gravity = 0.08;
 
     private final double[] xs = new double[HISTORY];
     private final double[] ys = new double[HISTORY];

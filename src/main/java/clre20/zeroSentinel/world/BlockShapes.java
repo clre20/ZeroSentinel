@@ -33,15 +33,89 @@ public final class BlockShapes {
     public static final int FLAG_FENCE_LIKE = 16;
     /** 進入時會改變移動的方塊（蜘蛛網、甜莓叢、細雪、泡泡柱、蜂蜜塊、鷹架…），模擬時不判定 */
     public static final int FLAG_SPECIAL = 32;
+    /** 蜘蛛網（進入後下一個 tick 移動 × (0.25, 0.05, 0.25)） */
+    public static final int FLAG_WEB = 64;
+    /** 甜莓叢（× (0.8, 0.75, 0.8)） */
+    public static final int FLAG_BERRY = 128;
+    /** 黏液塊（站在上面時水平速度變慢） */
+    public static final int FLAG_SLIME = 256;
+    /** BlockTags.SUPPRESSES_BOUNCE（落在上面不反彈） */
+    public static final int FLAG_SUPPRESS_BOUNCE = 512;
+    /** 打開的活板門（下方是梯子時可攀爬） */
+    public static final int FLAG_OPEN_TRAPDOOR = 1024;
+    /** 鷹架 */
+    public static final int FLAG_SCAFFOLDING = 2048;
+    /** 蜂蜜塊（貼牆下滑） */
+    public static final int FLAG_HONEY = 4096;
+    /** 泡泡柱 */
+    public static final int FLAG_BUBBLE = 8192;
+    /** 泡泡柱往下拉（岩漿塊產生的） */
+    public static final int FLAG_BUBBLE_DRAG = 16384;
+    /** 細雪 */
+    public static final int FLAG_POWDER_SNOW = 32768;
+    /** 梯子 */
+    public static final int FLAG_LADDER = 65536;
+    /** 水方塊本身（不含含水方塊） */
+    public static final int FLAG_WATER_BLOCK = 131072;
 
     private static volatile double[][] shapes = new double[0][];
-    private static volatile byte[] flags = new byte[0];
+    private static volatile int[] flags = new int[0];
     private static volatile String[] names = new String[0];
     /** 每個狀態的方塊屬性：摩擦、速度倍率、跳躍倍率、反彈係數 */
     private static volatile float[] friction = new float[0];
     private static volatile float[] speedFactor = new float[0];
     private static volatile float[] jumpFactor = new float[0];
     private static volatile float[] bounce = new float[0];
+    /** 跟實體有關的碰撞箱（鷹架穩定 / 不穩定底部、細雪下落中） */
+    private static volatile double[] scaffoldStable = {0, 0.875, 0, 1, 1, 1};
+    private static volatile double[] scaffoldUnstableBottom = {0, 0, 0, 1, 0.125, 1};
+    private static volatile double[] powderFalling = {0, 0, 0, 1, 0.8999999761581421, 1};
+
+    public static double[] scaffoldingStable() {
+        return scaffoldStable;
+    }
+
+    public static double[] scaffoldingUnstableBottom() {
+        return scaffoldUnstableBottom;
+    }
+
+    public static double[] powderSnowFalling() {
+        return powderFalling;
+    }
+
+    static void setContextShapes(double[] stable, double[] unstableBottom, double[] falling) {
+        if (stable.length > 0) {
+            scaffoldStable = stable;
+        }
+        if (unstableBottom.length > 0) {
+            scaffoldUnstableBottom = unstableBottom;
+        }
+        if (falling.length > 0) {
+            powderFalling = falling;
+        }
+    }
+
+    /** 每個狀態的液體與面資料，見 {@link #fluid(int)} */
+    private static volatile int[] fluid = new int[0];
+
+    /** fluid()：液體種類（0 無、1 水、2 岩漿） */
+    public static final int FL_TYPE_MASK = 3;
+    public static final int FL_WATER = 1;
+    public static final int FL_LAVA = 2;
+    /** fluid()：液體量（0～8）位移 */
+    public static final int FL_AMOUNT_SHIFT = 2;
+    public static final int FL_FALLING = 1 << 6;
+    public static final int FL_SOURCE = 1 << 7;
+    /** fluid()：四個水平面是否「完整支撐面」（isFaceSturdy，北南西東） */
+    public static final int FL_STURDY_NORTH = 1 << 8;
+    public static final int FL_STURDY_SOUTH = 1 << 9;
+    public static final int FL_STURDY_WEST = 1 << 10;
+    public static final int FL_STURDY_EAST = 1 << 11;
+    public static final int FL_STURDY_DOWN = 1 << 12;
+    /** BlockTags.BLOCKS_FLUID_FLOW */
+    public static final int FL_BLOCKS_FLOW = 1 << 13;
+    /** 冰（IceBlock：冰、霜冰），液體流向判定時不算實心面 */
+    public static final int FL_ICE = 1 << 14;
 
     private BlockShapes() {
     }
@@ -76,15 +150,30 @@ public final class BlockShapes {
             Object tagClimbable = tagsCls.getField("CLIMBABLE").get(null);
             Object tagFences = tagsCls.getField("FENCES").get(null);
             Object tagWalls = tagsCls.getField("WALLS").get(null);
+            Object tagSuppressBounce = tagsCls.getField("SUPPRESSES_BOUNCE").get(null);
             Class<?> fenceGateCls = Class.forName("net.minecraft.world.level.block.FenceGateBlock");
+            Object tagBlocksFlow = tagsCls.getField("BLOCKS_FLUID_FLOW").get(null);
+            Class<?> iceCls = Class.forName("net.minecraft.world.level.block.IceBlock");
+            Class<?> dirCls = Class.forName("net.minecraft.core.Direction");
+            Method sturdy = stateCls.getMethod("isFaceSturdy", getterCls, posCls, dirCls);
+            Object[] dirs = {dirCls.getField("NORTH").get(null), dirCls.getField("SOUTH").get(null),
+                    dirCls.getField("WEST").get(null), dirCls.getField("EAST").get(null), dirCls.getField("DOWN").get(null)};
+            Class<?> fluidStateCls = fluidState.getReturnType();
+            Method fluidAmount = fluidStateCls.getMethod("getAmount");
+            Method fluidSource = fluidStateCls.getMethod("isSource");
+            Method fluidIs = fluidStateCls.getMethod("is", tagKeyCls);
+            Class<?> fluidTagsCls = Class.forName("net.minecraft.tags.FluidTags");
+            Object tagWater = fluidTagsCls.getField("WATER").get(null);
+            Object tagLava = fluidTagsCls.getField("LAVA").get(null);
             Field[] f = {aabbCls.getField("minX"), aabbCls.getField("minY"), aabbCls.getField("minZ"),
                     aabbCls.getField("maxX"), aabbCls.getField("maxY"), aabbCls.getField("maxZ")};
 
             int n = (Integer) size.invoke(registry);
             double[][] s = new double[n][];
-            byte[] fl = new byte[n];
+            int[] fl = new int[n];
             String[] nm = new String[n];
             float[] fr = new float[n], sp = new float[n], jp = new float[n], bo = new float[n];
+            int[] fd = new int[n];
             Map<String, double[]> dedupe = new HashMap<>();
             int dynamic = 0;
             for (int id = 0; id < n; id++) {
@@ -95,12 +184,34 @@ public final class BlockShapes {
                 }
                 String name = state.toString();
                 nm[id] = name;
-                byte flag = 0;
+                int flag = 0;
                 if ((Boolean) isAir.invoke(state)) {
                     flag |= FLAG_AIR;
                 }
-                if (!(Boolean) fluidEmpty.invoke(fluidState.invoke(state))) {
+                Object fs = fluidState.invoke(state);
+                int fdata = 0;
+                if (!(Boolean) fluidEmpty.invoke(fs)) {
                     flag |= FLAG_FLUID;
+                    if ((Boolean) fluidIs.invoke(fs, tagWater)) {
+                        fdata |= FL_WATER;
+                    } else if ((Boolean) fluidIs.invoke(fs, tagLava)) {
+                        fdata |= FL_LAVA;
+                    }
+                    fdata |= Math.min(8, Math.max(0, (Integer) fluidAmount.invoke(fs))) << FL_AMOUNT_SHIFT;
+                    if ((Boolean) fluidSource.invoke(fs)) {
+                        fdata |= FL_SOURCE;
+                    }
+                    if (fs.toString().contains("falling=true")) {
+                        fdata |= FL_FALLING;
+                    }
+                }
+                for (int d = 0; d < 5; d++) {
+                    if ((Boolean) sturdy.invoke(state, emptyGetter, zero, dirs[d])) {
+                        fdata |= FL_STURDY_NORTH << d;
+                    }
+                }
+                if ((Boolean) isTag.invoke(state, tagBlocksFlow)) {
+                    fdata |= FL_BLOCKS_FLOW;
                 }
                 if (isDynamic(name)) {
                     flag |= FLAG_DYNAMIC;
@@ -110,11 +221,43 @@ public final class BlockShapes {
                     flag |= FLAG_CLIMBABLE;
                 }
                 Object block = getBlock.invoke(state);
+                if (iceCls.isInstance(block)) {
+                    fdata |= FL_ICE;
+                }
+                fd[id] = fdata;
                 if ((Boolean) isTag.invoke(state, tagFences) || (Boolean) isTag.invoke(state, tagWalls) || fenceGateCls.isInstance(block)) {
                     flag |= FLAG_FENCE_LIKE;
                 }
                 if (isSpecial(name)) {
                     flag |= FLAG_SPECIAL;
+                }
+                if (name.startsWith("Block{minecraft:cobweb}")) {
+                    flag |= FLAG_WEB;
+                } else if (name.startsWith("Block{minecraft:sweet_berry_bush}")) {
+                    flag |= FLAG_BERRY;
+                } else if (name.startsWith("Block{minecraft:slime_block}")) {
+                    flag |= FLAG_SLIME;
+                } else if (name.startsWith("Block{minecraft:scaffolding}")) {
+                    flag |= FLAG_SCAFFOLDING;
+                } else if (name.startsWith("Block{minecraft:honey_block}")) {
+                    flag |= FLAG_HONEY;
+                } else if (name.startsWith("Block{minecraft:bubble_column}")) {
+                    flag |= FLAG_BUBBLE;
+                    if (name.contains("drag=true")) {
+                        flag |= FLAG_BUBBLE_DRAG;
+                    }
+                } else if (name.startsWith("Block{minecraft:powder_snow}")) {
+                    flag |= FLAG_POWDER_SNOW;
+                } else if (name.startsWith("Block{minecraft:ladder}")) {
+                    flag |= FLAG_LADDER;
+                } else if (name.startsWith("Block{minecraft:water}")) {
+                    flag |= FLAG_WATER_BLOCK;
+                }
+                if (name.contains("trapdoor}") && name.contains("open=true")) {
+                    flag |= FLAG_OPEN_TRAPDOOR;
+                }
+                if ((Boolean) isTag.invoke(state, tagSuppressBounce)) {
+                    flag |= FLAG_SUPPRESS_BOUNCE;
                 }
                 fl[id] = flag;
                 fr[id] = (Float) mFriction.invoke(block);
@@ -138,6 +281,9 @@ public final class BlockShapes {
                     s[id] = dedupe.computeIfAbsent(Arrays.toString(arr), k -> arr);
                 }
             }
+            scaffoldStable = staticShape("net.minecraft.world.level.block.ScaffoldingBlock", "SHAPE_STABLE", toAabbs, f, scaffoldStable);
+            scaffoldUnstableBottom = staticShape("net.minecraft.world.level.block.ScaffoldingBlock", "SHAPE_UNSTABLE_BOTTOM", toAabbs, f, scaffoldUnstableBottom);
+            powderFalling = staticShape("net.minecraft.world.level.block.PowderSnowBlock", "FALLING_COLLISION_SHAPE", toAabbs, f, powderFalling);
             shapes = s;
             flags = fl;
             names = nm;
@@ -145,6 +291,7 @@ public final class BlockShapes {
             speedFactor = sp;
             jumpFactor = jp;
             bounce = bo;
+            fluid = fd;
             log.info("[BlockShapes] " + n + " block states, " + (dedupe.size() + 1) + " distinct shapes, " + dynamic + " context-dependent");
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -153,20 +300,34 @@ public final class BlockShapes {
         }
     }
 
+    /** 讀取方塊類別裡的靜態 VoxelShape；讀不到時用預設值 */
+    private static double[] staticShape(String cls, String field, Method toAabbs, Field[] f, double[] fallback) {
+        try {
+            Field fd = Class.forName(cls).getDeclaredField(field);
+            fd.setAccessible(true);
+            List<?> boxes = (List<?>) toAabbs.invoke(fd.get(null));
+            double[] arr = new double[boxes.size() * 6];
+            for (int i = 0; i < boxes.size(); i++) {
+                for (int k = 0; k < 6; k++) {
+                    arr[i * 6 + k] = f[k].getDouble(boxes.get(i));
+                }
+            }
+            return arr.length == 0 ? fallback : arr;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return fallback;
+        }
+    }
+
     /** 跟周圍 / 實體有關的方塊（以名稱判斷，方塊名稱跨版本穩定） */
     private static boolean isDynamic(String name) {
-        return name.startsWith("Block{minecraft:scaffolding}") || name.startsWith("Block{minecraft:powder_snow}")
-                || name.startsWith("Block{minecraft:bubble_column}") || name.contains("shulker_box")
+        return name.contains("shulker_box")
                 || name.startsWith("Block{minecraft:moving_piston}") || name.startsWith("Block{minecraft:piston_head}")
                 || name.startsWith("Block{minecraft:big_dripleaf}");
     }
 
     /** 進入時會改變移動的方塊（以名稱判斷） */
     private static boolean isSpecial(String name) {
-        return name.startsWith("Block{minecraft:cobweb}") || name.startsWith("Block{minecraft:sweet_berry_bush}")
-                || name.startsWith("Block{minecraft:powder_snow}") || name.startsWith("Block{minecraft:bubble_column}")
-                || name.startsWith("Block{minecraft:honey_block}") || name.startsWith("Block{minecraft:scaffolding}")
-                || name.contains("portal}") || name.startsWith("Block{minecraft:end_gateway}");
+        return name.contains("portal}") || name.startsWith("Block{minecraft:end_gateway}");
     }
 
     public static float friction(int stateId) {
@@ -189,6 +350,12 @@ public final class BlockShapes {
         return stateId >= 0 && stateId < f.length ? f[stateId] : 0.0f;
     }
 
+    /** 液體與面資料（FL_* 位元）；超出範圍回傳 0 */
+    public static int fluid(int stateId) {
+        int[] f = fluid;
+        return stateId >= 0 && stateId < f.length ? f[stateId] : 0;
+    }
+
     public static boolean loaded() {
         return shapes.length > 0;
     }
@@ -209,7 +376,7 @@ public final class BlockShapes {
     }
 
     public static int flags(int stateId) {
-        byte[] f = flags;
+        int[] f = flags;
         return stateId >= 0 && stateId < f.length ? f[stateId] : 0;
     }
 
@@ -243,7 +410,7 @@ public final class BlockShapes {
     }
 
     /** 匯入用：直接設定整張表 */
-    static void setAll(double[][] s, byte[] f, String[] n, float[] fr, float[] sp, float[] jp, float[] bo) {
+    static void setAll(double[][] s, int[] f, String[] n, float[] fr, float[] sp, float[] jp, float[] bo, int[] fd) {
         // FULL 共用同一個陣列（isFullSolid 用 == 比對）
         for (int i = 0; i < s.length; i++) {
             if (java.util.Arrays.equals(s[i], FULL)) {
@@ -259,10 +426,17 @@ public final class BlockShapes {
         speedFactor = sp;
         jumpFactor = jp;
         bounce = bo;
+        fluid = fd;
     }
 
     /** 測試用：直接設定表 */
-    public static void setForTest(double[][] s, byte[] f) {
+    public static void setForTest(double[][] s, int[] f) {
+        setForTest(s, f, new int[s.length]);
+    }
+
+    /** 測試用：連同液體資料一起設定 */
+    public static void setForTest(double[][] s, int[] f, int[] fd) {
+        fluid = fd;
         shapes = s;
         flags = f;
         names = new String[s.length];

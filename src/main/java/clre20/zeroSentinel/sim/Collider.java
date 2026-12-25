@@ -26,6 +26,44 @@ public final class Collider {
     /** 最近一次 gather 的狀況（UNKNOWN / SPECIAL 位元） */
     public int status;
 
+    // ---- 碰撞情境（EntityCollisionContext）：鷹架、細雪的碰撞箱跟實體位置有關 ----
+    /** 實體腳底高度（建立情境時的 getY） */
+    public double ctxBottom;
+    /** 正在往下（潛行鍵） */
+    public boolean ctxDescending;
+    public double ctxFallDistance;
+    /** 穿著皮革靴（可以站在細雪上） */
+    public boolean ctxLeatherBoots;
+    /** 情境來源（每次查詢時讀取它目前的位置、潛行、掉落距離） */
+    private final PlayerSim owner;
+
+    public Collider() {
+        this(null);
+    }
+
+    public Collider(PlayerSim owner) {
+        this.owner = owner;
+    }
+
+    private void readContext() {
+        if (owner != null) {
+            ctxBottom = owner.y;
+            ctxDescending = owner.curShift;
+            ctxFallDistance = owner.fallDistance;
+            ctxLeatherBoots = owner.leatherBoots;
+        }
+    }
+
+    /** 以目前情境計算某個鷹架 / 細雪的碰撞箱 */
+    public double[] contextShapeNow(int id, int by) {
+        readContext();
+        return contextShape(id, BlockShapes.flags(id), by);
+    }
+
+    public static boolean isFull(double[] shape) {
+        return shape == FULL;
+    }
+
     /**
      * 收集與查詢範圍相交的方塊碰撞箱（原版 BlockCollisions：範圍外擴 1 格找方塊，再只留跟範圍相交的形狀）。
      */
@@ -33,6 +71,13 @@ public final class Collider {
         boxCount = 0;
         groupCount = 0;
         status = 0;
+        readContext();
+        // 座標不是有限值或超出世界範圍（異常封包）：不判定，也避免整數溢位造成超大迴圈
+        if (!(Math.abs(minX) < 3.0E7 && Math.abs(maxX) < 3.0E7 && Math.abs(minZ) < 3.0E7 && Math.abs(maxZ) < 3.0E7
+                && Math.abs(minY) < 1.0E5 && Math.abs(maxY) < 1.0E5)) {
+            status |= UNKNOWN;
+            return;
+        }
         int x0 = SimMath.floor(minX - EPS) - 1, x1 = SimMath.floor(maxX + EPS) + 1;
         int y0 = SimMath.floor(minY - EPS) - 1, y1 = SimMath.floor(maxY + EPS) + 1;
         int z0 = SimMath.floor(minZ - EPS) - 1, z1 = SimMath.floor(maxZ + EPS) + 1;
@@ -57,6 +102,10 @@ public final class Collider {
                         status |= UNKNOWN;
                         continue;
                     }
+                    int cf = BlockShapes.flags(id);
+                    if ((cf & (BlockShapes.FLAG_SCAFFOLDING | BlockShapes.FLAG_POWDER_SNOW)) != 0) {
+                        shape = contextShape(id, cf, y);
+                    }
                     if (shape.length == 0) {
                         continue;
                     }
@@ -72,7 +121,8 @@ public final class Collider {
                     if (!hit) {
                         continue;
                     }
-                    if ((f & (BlockShapes.FLAG_DYNAMIC | BlockShapes.FLAG_SPECIAL)) != 0) {
+                    if ((f & (BlockShapes.FLAG_DYNAMIC | BlockShapes.FLAG_SPECIAL)) != 0
+                            && (f & (BlockShapes.FLAG_SCAFFOLDING | BlockShapes.FLAG_POWDER_SNOW)) == 0) {
                         status |= SPECIAL;
                     }
                     ensure(boxCount + shape.length / 6);
@@ -102,6 +152,31 @@ public final class Collider {
                 }
             }
         }
+    }
+
+    private static final double[] EMPTY = new double[0];
+    private static final double[] FULL = {0, 0, 0, 1, 1, 1};
+
+    /** ScaffoldingBlock / PowderSnowBlock.getCollisionShape */
+    private double[] contextShape(int id, int f, int by) {
+        float eps = 1.0E-5F;
+        if ((f & BlockShapes.FLAG_SCAFFOLDING) != 0) {
+            if (ctxBottom > by + 1.0 - eps && !ctxDescending) {
+                return BlockShapes.scaffoldingStable();
+            }
+            String name = BlockShapes.name(id);
+            if (!name.contains("distance=0") && name.contains("bottom=true") && ctxBottom > by + 0.0 - eps) {
+                return BlockShapes.scaffoldingUnstableBottom();
+            }
+            return EMPTY;
+        }
+        if (ctxFallDistance > 2.5) {
+            return BlockShapes.powderSnowFalling();
+        }
+        if (ctxLeatherBoots && ctxBottom > by + 1.0 - eps && !ctxDescending) {
+            return FULL;
+        }
+        return EMPTY;
     }
 
     private void ensure(int n) {

@@ -27,6 +27,77 @@ public final class EntityTracker {
         return riding != 0;
     }
 
+    /** 正在坐的實體 ID（0 = 沒有） */
+    public int ridingId() {
+        return riding;
+    }
+
+    /** 是不是有追蹤的船 / 竹筏 */
+    public boolean isBoat(int id) {
+        TrackedEntity e = entities.get(id);
+        return e != null && e.boat;
+    }
+
+    /** 是不是有追蹤、大小正常（scale 1）的馬類 */
+    public boolean isHorse(int id) {
+        return mountType(id) != 0;
+    }
+
+    /** 可模擬的坐騎種類：0 = 不是、1 = 馬類、2 = 豬（大小正常、scale 1） */
+    public int mountType(int id) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || e.scale != 1.0) {
+            return 0;
+        }
+        return e.horse ? 1 : e.pig ? 2 : e.ghast ? 3 : e.camel ? 4 : 0;
+    }
+
+    /** 馬類的寬、高、移動速度、跳躍力、重力（沒有追蹤時回傳 false） */
+    public boolean horseInfo(int id, double[] out) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || !(e.horse || e.pig || e.ghast || e.camel)) {
+            return false;
+        }
+        out[0] = e.width;
+        out[1] = e.height;
+        out[2] = e.moveSpeed;
+        out[3] = e.jumpStrength;
+        out[4] = e.gravity;
+        out[5] = e.flyingSpeed;
+        out[6] = e.stepHeight;
+        return true;
+    }
+
+    /** 駱駝的姿勢變更（LAST_POSE_CHANGE_TICK；負數 = 坐下） */
+    public void camelPose(int id, long value, long now) {
+        TrackedEntity e = entities.get(id);
+        if (e != null && e.camel) {
+            e.camelPose = value;
+            e.camelPoseNanos = now;
+        }
+    }
+
+    /** 駱駝坐著或可能還在站起來 / 坐下的動畫中（不能移動，時間依伺服器遊戲時間，不判定） */
+    public boolean camelPoseBusy(int id, long now) {
+        TrackedEntity e = entities.get(id);
+        return e != null && e.camel && (e.camelPose < 0 || now - e.camelPoseNanos < 3_500_000_000L);
+    }
+
+    /** 坐騎的屬性變更（0 = 移動速度、1 = 跳躍力、2 = 重力、3 = 飛行速度、4 = 台階高度） */
+    public void horseAttribute(int id, int which, double value) {
+        TrackedEntity e = entities.get(id);
+        if (e == null || !(e.horse || e.pig || e.ghast || e.camel) || value != value) {
+            return;
+        }
+        switch (which) {
+            case 0 -> e.moveSpeed = value;
+            case 1 -> e.jumpStrength = value;
+            case 3 -> e.flyingSpeed = value;
+            case 4 -> e.stepHeight = value;
+            default -> e.gravity = value;
+        }
+    }
+
     public boolean customReach() {
         return customReach;
     }
@@ -48,6 +119,23 @@ public final class EntityTracker {
             return;
         }
         TrackedEntity e = new TrackedEntity(size[0], size[1]);
+        e.boat = typeKey.endsWith("_boat") || typeKey.endsWith("_raft");
+        e.horse = switch (typeKey) {
+            case "minecraft:horse", "minecraft:donkey", "minecraft:mule", "minecraft:skeleton_horse", "minecraft:zombie_horse" -> true;
+            default -> false;
+        };
+        e.pig = typeKey.equals("minecraft:pig");
+        e.ghast = typeKey.equals("minecraft:happy_ghast");
+        e.camel = typeKey.equals("minecraft:camel");
+        if (e.camel) {
+            e.moveSpeed = 0.09;
+            e.jumpStrength = 0.42;
+            e.stepHeight = 1.5;
+            e.camelPoseNanos = now;
+        }
+        if (e.pig) {
+            e.moveSpeed = 0.25;
+        }
         e.add(x, y, z, now);
         entities.put(id, e);
     }
@@ -234,14 +322,21 @@ public final class EntityTracker {
 
     /** 有沒有任何追蹤中的實體（最新位置）在 (x, y, z) 水平 r 格、垂直 3 格內（移動模擬：推擠 / 碰撞） */
     public boolean anyNear(double x, double y, double z, double r) {
-        double r2 = r * r;
-        for (TrackedEntity e : entities.values()) {
-            if (!e.hasPosition()) {
+        return anyNear(x, y, z, r, Integer.MIN_VALUE);
+    }
+
+    /** 範圍內有沒有其他實體（排除 exclude，例如自己坐的船）；r 再加上對方的半寬（大型實體的碰撞箱比較寬） */
+    public boolean anyNear(double x, double y, double z, double r, int exclude) {
+        for (var en : entities.int2ObjectEntrySet()) {
+            TrackedEntity e = en.getValue();
+            if (en.getIntKey() == exclude || !e.hasPosition() || e.passenger) {
                 continue;
             }
             int idx = e.index(0);
             double dx = e.x(idx) - x, dz = e.z(idx) - z, dy = e.y(idx) - y;
-            if (dx * dx + dz * dz <= r2 && Math.abs(dy) <= 3.0) {
+            double s = e.scale == e.scale ? Math.min(e.scale, 16.0) : 16.0;
+            double rr = r + e.width * s / 2.0;
+            if (dx * dx + dz * dz <= rr * rr && Math.abs(dy) <= 3.0 + e.height * s) {
                 return true;
             }
         }

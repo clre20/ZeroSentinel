@@ -21,6 +21,7 @@ public final class MovementEngine {
      */
     public static double simulate(MovementState m, BlockSource src, boolean entityNear) {
         PlayerSim s = m.sim;
+        m.judged = Double.NaN;
         if (entityNear) {
             skip(m, "entity-near");
             return Double.NaN;
@@ -29,18 +30,36 @@ public final class MovementEngine {
         double bestOffset = Double.MAX_VALUE;
         String reason = null;
         int variants = m.itemUseTicks > 0 ? 2 : 1;
-        for (int v = 0; v < variants; v++) {
-            m.candidate.copyFrom(s);
-            m.input.itemUseMultiplier = v == 0 ? 1.0F : 0.2F;
-            if (!m.candidate.tick(src, m.input)) {
-                reason = m.candidate.exemptReason;
+        // 伺服器送出、還沒確認的變更（擊退、屬性…）：客戶端可能已經在這個 tick 前套用，兩種都試
+        boolean pending = m.hasPending();
+        boolean bestUsedPending = false;
+        for (int p = 0; p < (pending ? 2 : 1) && reason == null; p++) {
+            for (int v = 0; v < variants; v++) {
+                m.candidate.copyFrom(s);
+                if (p == 1) {
+                    m.peekApply(m.candidate);
+                }
+                m.input.itemUseMultiplier = v == 0 ? 1.0F : 0.2F;
+                if (!m.candidate.tick(src, m.input)) {
+                    if (p == 0) {
+                        reason = m.candidate.exemptReason;
+                    }
+                    break;
+                }
+                double off = offset(m, m.candidate);
+                if (off < bestOffset) {
+                    bestOffset = off;
+                    bestUsedPending = p == 1;
+                    m.best.copyFrom(m.candidate);
+                }
+            }
+            if (p == 0 && bestOffset <= MATCH) {
                 break;
             }
-            double off = offset(m, m.candidate);
-            if (off < bestOffset) {
-                bestOffset = off;
-                m.best.copyFrom(m.candidate);
-            }
+        }
+        if (bestUsedPending && reason == null) {
+            // 客戶端已經套用了（PING 的回應還在路上）：之後不再重複套用
+            m.applyAll();
         }
         m.input.itemUseMultiplier = 1.0F;
         if (reason != null) {
@@ -53,8 +72,15 @@ public final class MovementEngine {
             s.y = m.ry;
             s.z = m.rz;
         }
+        if (m.riptideTicks > 0 && bestOffset > MATCH) {
+            // 激流衝刺 / 旋轉中：不判定並重新同步
+            resync(m, "riptide");
+            return Double.NaN;
+        }
         if (m.resyncTicks > 0) {
             m.resyncCompared++;
+            // 重新同步後的前幾個 tick 速度是估計的；之後仍明顯不符（> 0.1）才算進判定
+            m.judged = RESYNC_MAX - m.resyncTicks >= 3 ? bestOffset : Double.NaN;
             m.resyncTicks--;
             m.convergedTicks = bestOffset < 1.0E-7 ? m.convergedTicks + 1 : 0;
             if (m.convergedTicks >= 3) {
@@ -66,6 +92,7 @@ public final class MovementEngine {
             return Double.NaN;
         }
         m.record(bestOffset);
+        m.judged = bestOffset;
         if (bestOffset > MATCH) {
             if (bestOffset >= 1.0E-3) {
                 m.lastBig = String.format("%.6f 預測(%.4f,%.4f,%.4f) 回報(%.4f,%.4f,%.4f) 速度(%.4f,%.4f,%.4f) 地面 %s/%s 按鍵 %s%s%s%s%s%s 疾跑 %s",
@@ -80,8 +107,36 @@ public final class MovementEngine {
         return bestOffset;
     }
 
+    /**
+     * 客戶端確認了最後一次傳送：照原版 PositionMoveRotation.calculateAbsolute 把位置、速度、視角設定到模擬
+     * （客戶端處理傳送封包時就套用，下一個 tick 從這裡開始移動）。有旋轉速度（ROTATE_DELTA）或還沒同步過時回傳 false（改成不判定）。
+     */
+    public static boolean applyTeleport(MovementState m) {
+        int rel = m.tpRelative;
+        if ((rel & 256) != 0) {
+            return false;
+        }
+        m.synced = true;
+        PlayerSim s = m.sim;
+        s.x = ((rel & 1) != 0 ? s.x : 0.0) + m.tpX;
+        s.y = ((rel & 2) != 0 ? s.y : 0.0) + m.tpY;
+        s.z = ((rel & 4) != 0 ? s.z : 0.0) + m.tpZ;
+        m.input.yaw = ((rel & 8) != 0 ? m.input.yaw : 0.0F) + m.tpYaw;
+        m.input.pitch = Math.max(-90.0F, Math.min(90.0F, ((rel & 16) != 0 ? m.input.pitch : 0.0F) + m.tpPitch));
+        s.vx = (rel & 32) != 0 ? s.vx + m.tpDX : m.tpDX;
+        s.vy = (rel & 64) != 0 ? s.vy + m.tpDY : m.tpDY;
+        s.vz = (rel & 128) != 0 ? s.vz + m.tpDZ : m.tpDZ;
+        m.resyncTicks = 0;
+        m.convergedTicks = 0;
+        return true;
+    }
+
     /** 這個 tick 結束後的收尾（記下客戶端最後回報的位置等）；不論有沒有模擬都要呼叫 */
     public static void endTick(MovementState m) {
+        m.tickCount++;
+        if (m.riptideTicks > 0) {
+            m.riptideTicks--;
+        }
         if (m.hasPos) {
             m.sentX = m.rx;
             m.sentY = m.ry;
@@ -92,6 +147,7 @@ public final class MovementEngine {
             m.ticksSinceSent++;
         }
         m.hasPos = false;
+        m.vehHas = false;
         if (m.itemUseTicks > 0) {
             m.itemUseTicks--;
         }
@@ -123,13 +179,30 @@ public final class MovementEngine {
         }
         PlayerSim s = m.sim;
         if (m.hasPos) {
-            double ddx = m.rx - s.x, ddy = m.ry - s.y, ddz = m.rz - s.z;
+            // 位移以上一個 tick 回報的位置計算（模擬狀態的位置可能已經換成這個 tick 的回報）
+            double px = m.hasSent ? m.sentX : s.x, py = m.hasSent ? m.sentY : s.y, pz = m.hasSent ? m.sentZ : s.z;
+            double ddx = m.rx - px, ddy = m.ry - py, ddz = m.rz - pz;
             if (m.synced && ddx * ddx + ddy * ddy + ddz * ddz < 4.0) {
-                // 速度估計：這個 tick 的位移乘上摩擦（地面 0.546、空中 0.91），垂直方向照重力
-                double f = m.clientOnGround ? 0.546 : 0.91;
-                s.vx = ddx * f;
-                s.vz = ddz * f;
-                s.vy = m.clientOnGround ? -0.0784 : (ddy - 0.08) * 0.98;
+                // 速度估計：這個 tick 的位移套上移動後的摩擦 / 重力（依上一個 tick 的環境）
+                if (s.inWater) {
+                    double f = m.input.sprinting ? 0.9F : 0.8F;
+                    s.vx = ddx * f;
+                    s.vz = ddz * f;
+                    s.vy = ddy * 0.8F - 0.005;
+                } else if (s.inLava) {
+                    s.vx = ddx * 0.5;
+                    s.vz = ddz * 0.5;
+                    s.vy = ddy * 0.5 - 0.02;
+                } else if (s.fallFlying) {
+                    s.vx = ddx * 0.99F;
+                    s.vz = ddz * 0.99F;
+                    s.vy = ddy * 0.98F;
+                } else {
+                    double f = m.clientOnGround ? 0.546 : 0.91;
+                    s.vx = ddx * f;
+                    s.vz = ddz * f;
+                    s.vy = m.clientOnGround ? -0.0784 : (ddy - 0.08) * 0.98;
+                }
             } else {
                 s.vx = 0;
                 s.vy = 0;
@@ -142,7 +215,13 @@ public final class MovementEngine {
             s.fallDistance = 0;
             s.hasSupport = false;
             s.prevShift = m.input.shift;
-            s.crouchPose = m.input.shift;
+            if (m.input.shift) {
+                s.pose = PlayerSim.POSE_CROUCHING;
+            } else if (s.pose == PlayerSim.POSE_CROUCHING) {
+                s.pose = PlayerSim.POSE_STANDING;
+            }
+            s.prevSprinting = m.input.sprinting;
+            s.prevJump = m.input.jump;
             m.synced = true;
             m.resyncTicks = RESYNC_MAX;
             m.convergedTicks = 0;

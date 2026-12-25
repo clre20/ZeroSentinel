@@ -157,6 +157,7 @@ alerts:
   reach: '&e[攻擊距離] &f{player} &7攻擊距離超過上限（{count} 次，最遠 {distance} 格）&8{event}'
   reach-bedrock: '&e[攻擊距離·基岩版] &f{player} &7攻擊距離超過上限（{count} 次，最遠 {distance} 格）&8{event}'
   hitboxes: '&e[攻擊視線] &f{player} &7攻擊時視線沒有對到目標（{count} 次）&8{event}'
+  movement: '&e[移動] &f{player} &7移動與原版物理不符（{count} 個 tick，最大偏差 {offset} 格）&8{event}'
   packet-order: '&e[封包順序] &f{player} &7操作封包的順序不符合原版客戶端（{count} 次，{packet}）&8{event}'
   transaction-timeout: '&e[PING 未回應] &f{player} &7已 {seconds} 秒沒有回應伺服器的 PING，但仍在正常送出遊戲封包（可能在躲避加速檢查）&8{event}'
   timer: '&e[加速] &f{player} &7遊戲速度比正常快（多出 {ticks} 個 tick，約 {ms} 毫秒）&8{event}'

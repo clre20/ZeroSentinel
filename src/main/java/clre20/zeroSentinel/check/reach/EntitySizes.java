@@ -34,7 +34,7 @@ public final class EntitySizes {
         put(0.9f, 1.87f, "llama", "trader_llama");
         put(1.4f, 2.7f, "iron_golem");
         put(0.7f, 1.9f, "snow_golem");
-        put(4.0f, 4.0f, "ghast");
+        put(4.0f, 4.0f, "ghast", "happy_ghast");
         put(0.85f, 0.85f, "guardian");
         put(1.9975f, 1.9975f, "elder_guardian");
         put(0.7f, 0.6f, "bee");
@@ -64,6 +64,10 @@ public final class EntitySizes {
         put(0.5f, 0.4f, "tropical_fish");
         put(0.9f, 0.6f, "nautilus", "zombie_nautilus");
         put(0.5f, 1.975f, "armor_stand");
+        for (String wood : new String[]{"oak", "spruce", "birch", "jungle", "acacia", "cherry", "dark_oak", "pale_oak", "mangrove"}) {
+            put(1.375f, 0.5625f, wood + "_boat", wood + "_chest_boat");
+        }
+        put(1.375f, 0.5625f, "bamboo_raft", "bamboo_chest_raft");
     }
 
     private static void put(float w, float h, String... names) {

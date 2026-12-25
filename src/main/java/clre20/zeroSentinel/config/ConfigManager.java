@@ -76,6 +76,11 @@ public final class ConfigManager {
     private volatile int worldSnapshotRadius = 2;
     private volatile boolean movementEnabled = true;
     private volatile boolean movementDebug = false;
+    private volatile boolean movementCheckEnabled = true;
+    private volatile double movementMinOffset = 0.001;
+    private volatile double movementDecay = 0.98;
+    private volatile double movementBufferLimit = 1.0;
+    private volatile int movementAlertIntervalSeconds = 10;
 
     // Hitboxes
     private volatile boolean hitboxesEnabled = true;
@@ -227,6 +232,11 @@ public final class ConfigManager {
         worldMaxChunks = clamp(cfg.getInt("movement.world.max-chunks", 1089), 81, 4225);
         movementEnabled = cfg.getBoolean("movement.simulation.enabled", true);
         movementDebug = cfg.getBoolean("movement.simulation.debug", false);
+        movementCheckEnabled = cfg.getBoolean("movement.check.enabled", true);
+        movementMinOffset = Math.max(1.0E-5, Math.min(1.0, cfg.getDouble("movement.check.min-offset", 0.001)));
+        movementDecay = Math.max(0.5, Math.min(0.999, cfg.getDouble("movement.check.decay", 0.98)));
+        movementBufferLimit = Math.max(0.01, Math.min(100.0, cfg.getDouble("movement.check.buffer-limit", 1.0)));
+        movementAlertIntervalSeconds = clamp(cfg.getInt("movement.check.alert-interval-seconds", 10), 1, 3600);
         worldSnapshotRadius = clamp(cfg.getInt("movement.world.snapshot-radius", 2), 0, 4);
 
         hitboxesEnabled = cfg.getBoolean("checks.hitboxes.enabled", true);
@@ -481,4 +491,9 @@ public final class ConfigManager {
     public int getWorldSnapshotRadius() { return worldSnapshotRadius; }
     public boolean isMovementEnabled() { return movementEnabled && worldEnabled; }
     public boolean isMovementDebug() { return movementDebug; }
+    public boolean isMovementCheckEnabled() { return movementCheckEnabled; }
+    public double getMovementMinOffset() { return movementMinOffset; }
+    public double getMovementDecay() { return movementDecay; }
+    public double getMovementBufferLimit() { return movementBufferLimit; }
+    public int getMovementAlertIntervalSeconds() { return movementAlertIntervalSeconds; }
 }
