@@ -53,6 +53,7 @@ public final class PacketCheckListener {
     private PacketListenerCommon send;
 
     public PacketCheckListener(ZeroSentinel plugin, PlayerDataManager players, TransactionManager transactions) {
+        this.movementCheck = new MovementCheck(plugin);
         this.plugin = plugin;
         this.players = players;
         this.transactions = transactions;
@@ -143,10 +144,17 @@ public final class PacketCheckListener {
                 timer(d, c);
                 hitboxes(d, c, now);
                 d.combat().onTickEnd(now);
+                if (c.isMovementEnabled()) {
+                    movementCheck.onTickEnd(d, now);
+                }
                 return;
             }
             if (client == PacketType.Play.Client.PLAYER_DIGGING || client == PacketType.Play.Client.PLAYER_BLOCK_PLACEMENT) {
                 predictBlocks(event, client, d, buf, readerIndex);
+            }
+            if (c.isMovementEnabled() && MOVE_CLIENT.contains(client)) {
+                movementCheck.onClient(event, client, d);
+                ByteBufHelper.readerIndex(buf, readerIndex);
             }
             combat(event, client, d, c, buf, readerIndex);
             if (!c.isPacketChecksEnabled()) {
@@ -281,6 +289,7 @@ public final class PacketCheckListener {
     /** 被伺服器傳送後幾秒內不檢查 Reach（客戶端位置還沒更新） */
     private static final long TELEPORT_GRACE_NANOS = 2_000_000_000L;
     private static final long SECOND = 1_000_000_000L;
+    private final MovementCheck movementCheck;
     /** 上一個 tick 結束到攻擊超過這個時間就不判定（原版 50ms 一個 tick；更久代表客戶端卡頓或遊戲沒在跑） */
     private static final long STALE_TICK_NANOS = 200_000_000L;
 
@@ -568,7 +577,8 @@ public final class PacketCheckListener {
         var c = plugin.getConfigManager();
         boolean entity = ENTITY_PACKETS.contains(type) && c.isReachEnabled();
         boolean world = WORLD_PACKETS.contains(type) && c.isWorldEnabled() && clre20.zeroSentinel.world.BlockShapes.loaded();
-        if (!entity && !world && type != PacketType.Play.Server.PLAYER_ABILITIES
+        boolean move = MOVE_SERVER.contains(type) && c.isMovementEnabled();
+        if (!entity && !world && !move && type != PacketType.Play.Server.PLAYER_ABILITIES
                 && type != PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
             return;
         }
@@ -579,7 +589,13 @@ public final class PacketCheckListener {
         Object buf = event.getByteBuf();
         int readerIndex = buf != null ? ByteBufHelper.readerIndex(buf) : 0;
         try {
-            if (entity || world) {
+            if (entity || world || move) {
+                if (move) {
+                    trackMovement(event, (PacketType.Play.Server) type, d);
+                    if (buf != null) {
+                        ByteBufHelper.readerIndex(buf, readerIndex);
+                    }
+                }
                 if (world) {
                     trackWorld(event, (PacketType.Play.Server) type, d);
                     if (buf != null) {
@@ -595,15 +611,64 @@ public final class PacketCheckListener {
                 // 緊接著送一個 PING：客戶端回應它，就代表已收到新的權限
                 event.getTasksAfterSend().add(() -> transactions.send(d));
             } else {
-                d.packets().onTeleportSent(new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId());
+                int teleportId = new WrapperPlayServerPlayerPositionAndLook(event).getTeleportId();
+                d.packets().onTeleportSent(teleportId);
                 d.setLastTeleportSentNanos(System.nanoTime());
                 d.combat().resetPositions();
+                if (plugin.getConfigManager().isMovementEnabled()) {
+                    movementCheck.onTeleport(d, teleportId);
+                }
             }
         } catch (RuntimeException ignored) {
             // 無法解析時不影響送出
         } finally {
             if (buf != null) {
                 ByteBufHelper.readerIndex(buf, readerIndex);
+            }
+        }
+    }
+
+    private static final java.util.Set<PacketTypeCommon> MOVE_CLIENT = java.util.Set.of(
+            PacketType.Play.Client.PLAYER_INPUT, PacketType.Play.Client.ENTITY_ACTION,
+            PacketType.Play.Client.PLAYER_POSITION, PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION,
+            PacketType.Play.Client.PLAYER_ROTATION, PacketType.Play.Client.PLAYER_FLYING, PacketType.Play.Client.USE_ITEM,
+            PacketType.Play.Client.HELD_ITEM_CHANGE, PacketType.Play.Client.PLAYER_DIGGING, PacketType.Play.Client.PLAYER_ABILITIES,
+            PacketType.Play.Client.TELEPORT_CONFIRM);
+
+    private static final java.util.Set<PacketTypeCommon> MOVE_SERVER = java.util.Set.of(
+            PacketType.Play.Server.UPDATE_ATTRIBUTES, PacketType.Play.Server.ENTITY_EFFECT,
+            PacketType.Play.Server.REMOVE_ENTITY_EFFECT, PacketType.Play.Server.ENTITY_VELOCITY,
+            PacketType.Play.Server.EXPLOSION, PacketType.Play.Server.RESPAWN, PacketType.Play.Server.JOIN_GAME);
+
+    /** 移動模擬：玩家自己的屬性、效果、速度、重生 */
+    private void trackMovement(PacketSendEvent event, PacketType.Play.Server type, PlayerData d) {
+        switch (type) {
+            case UPDATE_ATTRIBUTES -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes(event);
+                if (w.getEntityId() == d.entityId()) {
+                    movementCheck.onAttributes(d, w);
+                }
+            }
+            case ENTITY_EFFECT -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEffect(event);
+                if (w.getEntityId() == d.entityId()) {
+                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), w.getEffectAmplifier(), true);
+                }
+            }
+            case REMOVE_ENTITY_EFFECT -> {
+                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRemoveEntityEffect(event);
+                if (w.getEntityId() == d.entityId()) {
+                    movementCheck.onEffect(d, w.getPotionType().getName().toString(), 0, false);
+                }
+            }
+            case ENTITY_VELOCITY -> {
+                if (new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity(event).getEntityId() == d.entityId()) {
+                    movementCheck.onVelocity(d);
+                }
+            }
+            case EXPLOSION -> movementCheck.onVelocity(d);
+            case RESPAWN, JOIN_GAME -> movementCheck.onRespawn(d);
+            default -> {
             }
         }
     }

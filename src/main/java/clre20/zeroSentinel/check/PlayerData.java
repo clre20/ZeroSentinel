@@ -111,6 +111,30 @@ public final class PlayerData {
         return world;
     }
 
+    /** 移動模擬（netty 執行緒；第一次用到時建立） */
+    private MovementState movement;
+    private long movementDebugNanos = Long.MIN_VALUE / 2;
+
+    public MovementState movement() {
+        if (movement == null) {
+            movement = new MovementState();
+        }
+        return movement;
+    }
+
+    public MovementState movementOrNull() {
+        return movement;
+    }
+
+    /** 移動除錯輸出每位玩家每秒最多 5 行 */
+    boolean movementDebugAllowed(long nowNanos) {
+        if (nowNanos - movementDebugNanos < 200_000_000L) {
+            return false;
+        }
+        movementDebugNanos = nowNanos;
+        return true;
+    }
+
     /** 最後一次攻擊的時間（網路執行緒寫入、transaction 執行緒讀取） */
     private volatile long lastAttackNanos = Long.MIN_VALUE / 2;
 

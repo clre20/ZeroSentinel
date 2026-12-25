@@ -74,6 +74,8 @@ public final class ConfigManager {
     private volatile boolean worldEnabled = true;
     private volatile int worldMaxChunks = 1089;
     private volatile int worldSnapshotRadius = 2;
+    private volatile boolean movementEnabled = true;
+    private volatile boolean movementDebug = false;
 
     // Hitboxes
     private volatile boolean hitboxesEnabled = true;
@@ -223,6 +225,8 @@ public final class ConfigManager {
 
         worldEnabled = cfg.getBoolean("movement.world.enabled", true);
         worldMaxChunks = clamp(cfg.getInt("movement.world.max-chunks", 1089), 81, 4225);
+        movementEnabled = cfg.getBoolean("movement.simulation.enabled", true);
+        movementDebug = cfg.getBoolean("movement.simulation.debug", false);
         worldSnapshotRadius = clamp(cfg.getInt("movement.world.snapshot-radius", 2), 0, 4);
 
         hitboxesEnabled = cfg.getBoolean("checks.hitboxes.enabled", true);
@@ -475,4 +479,6 @@ public final class ConfigManager {
     public boolean isWorldEnabled() { return worldEnabled; }
     public int getWorldMaxChunks() { return worldMaxChunks; }
     public int getWorldSnapshotRadius() { return worldSnapshotRadius; }
+    public boolean isMovementEnabled() { return movementEnabled && worldEnabled; }
+    public boolean isMovementDebug() { return movementDebug; }
 }

@@ -231,4 +231,20 @@ public final class EntityTracker {
         double dy = Math.max(0, Math.max(minY - ey1, ey0 - maxY));
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
+
+    /** 有沒有任何追蹤中的實體（最新位置）在 (x, y, z) 水平 r 格、垂直 3 格內（移動模擬：推擠 / 碰撞） */
+    public boolean anyNear(double x, double y, double z, double r) {
+        double r2 = r * r;
+        for (TrackedEntity e : entities.values()) {
+            if (!e.hasPosition()) {
+                continue;
+            }
+            int idx = e.index(0);
+            double dx = e.x(idx) - x, dz = e.z(idx) - z, dy = e.y(idx) - y;
+            if (dx * dx + dz * dz <= r2 && Math.abs(dy) <= 3.0) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

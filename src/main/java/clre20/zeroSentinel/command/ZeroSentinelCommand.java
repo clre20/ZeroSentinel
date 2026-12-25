@@ -454,6 +454,23 @@ public final class ZeroSentinelCommand implements TabExecutor {
             msg().send(sender, "debug.disabled");
             return;
         }
+        if (args.length == 2 && args[1].equalsIgnoreCase("shapes")) {
+            // 匯出方塊表（離線重跑錄製檔用），非同步寫檔
+            java.nio.file.Path file = plugin.getDataFolder().toPath().resolve("debug").resolve("block-shapes.dat.gz");
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    clre20.zeroSentinel.world.BlockShapesIO.save(file);
+                    clre20.zeroSentinel.util.Sync.run(plugin, () -> msg().send(sender, "debug.shapes-saved", "file", "debug/block-shapes.dat.gz"));
+                } catch (java.io.IOException e) {
+                    plugin.getLogger().warning("block shapes export failed: " + e);
+                }
+            });
+            return;
+        }
+        if (args.length >= 3 && args.length <= 4 && args[1].equalsIgnoreCase("move")) {
+            debugMove(sender, args);
+            return;
+        }
         if (args.length >= 3 && args.length <= 4 && args[1].equalsIgnoreCase("world")) {
             debugWorld(sender, args);
             return;
@@ -462,6 +479,7 @@ public final class ZeroSentinelCommand implements TabExecutor {
             msg().send(sender, "help.debug", "label", label);
             msg().send(sender, "help.debug-violation", "label", label);
             msg().send(sender, "help.debug-world", "label", label);
+            msg().send(sender, "help.debug-move", "label", label);
             return;
         }
         Player target = findPlayer(sender, args[2]);
@@ -489,6 +507,36 @@ public final class ZeroSentinelCommand implements TabExecutor {
                 "event", EventId.format(flag.event().id()), "code", code.display(),
                 "new", msg().raw(flag.isNew() ? "debug.new" : "debug.merged"),
                 "count", String.valueOf(flag.event().violations()));
+    }
+
+    /** 移動模擬的偏差統計（在該玩家的網路執行緒讀取）；加 reset 清除 */
+    private void debugMove(CommandSender sender, String[] args) {
+        Player target = findPlayer(sender, args[2]);
+        if (target == null) {
+            return;
+        }
+        boolean reset = args.length == 4 && args[3].equalsIgnoreCase("reset");
+        clre20.zeroSentinel.check.PlayerData d = plugin.getPlayerDataManager().get(target.getUniqueId());
+        var user = com.github.retrooper.packetevents.PacketEvents.getAPI().getPlayerManager().getUser(target);
+        if (d == null || user == null) {
+            msg().send(sender, "record.not-tracked", "player", target.getName());
+            return;
+        }
+        String name = target.getName();
+        com.github.retrooper.packetevents.netty.channel.ChannelHelper.runInEventLoop(user.getChannel(), () -> {
+            var m = d.movementOrNull();
+            String summary = m == null ? "-" : m.summary();
+            String last = m == null ? "" : m.lastBig();
+            if (m != null && reset) {
+                m.reset();
+            }
+            clre20.zeroSentinel.util.Sync.run(plugin, () -> {
+                msg().send(sender, "debug.move-result", "player", name, "summary", summary);
+                if (!last.isEmpty()) {
+                    msg().send(sender, "debug.move-last", "last", last);
+                }
+            });
+        });
     }
 
     /**
@@ -859,13 +907,16 @@ public final class ZeroSentinelCommand implements TabExecutor {
                     return out;
                 }
                 if (args.length == 2) {
-                    return filter(new ArrayList<>(List.of("flag", "violation", "world")), args[1]);
+                    return filter(new ArrayList<>(List.of("flag", "violation", "world", "move", "shapes")), args[1]);
+                }
+                if (args.length == 4 && args[1].equalsIgnoreCase("move")) {
+                    return filter(new ArrayList<>(List.of("reset")), args[3]);
                 }
                 if (args.length == 4 && args[1].equalsIgnoreCase("world")) {
                     return filter(new ArrayList<>(List.of("2", "4", "6", "8")), args[3]);
                 }
                 if (args.length == 3 && (args[1].equalsIgnoreCase("flag") || args[1].equalsIgnoreCase("violation")
-                        || args[1].equalsIgnoreCase("world"))) {
+                        || args[1].equalsIgnoreCase("world") || args[1].equalsIgnoreCase("move"))) {
                     return filter(playerNames(), args[2]);
                 }
             }

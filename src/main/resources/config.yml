@@ -271,6 +271,11 @@ movement:
     max-chunks: 1089
     # 錄製開始時把玩家周圍幾個區塊（半徑，0～4；0 = 不存）、上下各 2 個區段的方塊寫進錄製檔，讓錄製檔可以離線重跑移動模擬
     snapshot-radius: 2
+  # 移動模擬（2b，只記錄偏差，不做任何判定）：每個 tick 預測位置並與客戶端回報比對，/zs debug move <玩家> 查看
+  simulation:
+    enabled: true
+    # 偏差 ≥ 0.001 時在後台印出預測與回報（每位玩家每秒最多 5 行），測試用
+    debug: false
 
 perf:
   enabled: true

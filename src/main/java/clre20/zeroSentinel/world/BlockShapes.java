@@ -27,10 +27,21 @@ public final class BlockShapes {
     public static final int FLAG_AIR = 2;
     /** 含液體（水、岩漿、含水方塊） */
     public static final int FLAG_FLUID = 4;
+    /** 可攀爬（梯子、藤蔓、鷹架…，BlockTags.CLIMBABLE） */
+    public static final int FLAG_CLIMBABLE = 8;
+    /** 柵欄、牆、柵欄門（站在上面時「腳下方塊」的判定不同） */
+    public static final int FLAG_FENCE_LIKE = 16;
+    /** 進入時會改變移動的方塊（蜘蛛網、甜莓叢、細雪、泡泡柱、蜂蜜塊、鷹架…），模擬時不判定 */
+    public static final int FLAG_SPECIAL = 32;
 
     private static volatile double[][] shapes = new double[0][];
     private static volatile byte[] flags = new byte[0];
     private static volatile String[] names = new String[0];
+    /** 每個狀態的方塊屬性：摩擦、速度倍率、跳躍倍率、反彈係數 */
+    private static volatile float[] friction = new float[0];
+    private static volatile float[] speedFactor = new float[0];
+    private static volatile float[] jumpFactor = new float[0];
+    private static volatile float[] bounce = new float[0];
 
     private BlockShapes() {
     }
@@ -54,6 +65,18 @@ public final class BlockShapes {
             Class<?> voxelCls = Class.forName("net.minecraft.world.phys.shapes.VoxelShape");
             Method toAabbs = voxelCls.getMethod("toAabbs");
             Class<?> aabbCls = Class.forName("net.minecraft.world.phys.AABB");
+            Method getBlock = stateCls.getMethod("getBlock");
+            Method mFriction = blockCls.getMethod("getFriction");
+            Method mSpeed = blockCls.getMethod("getSpeedFactor");
+            Method mJump = blockCls.getMethod("getJumpFactor");
+            Method mBounce = blockCls.getMethod("getBounceRestitution");
+            Class<?> tagKeyCls = Class.forName("net.minecraft.tags.TagKey");
+            Method isTag = stateCls.getMethod("is", tagKeyCls);
+            Class<?> tagsCls = Class.forName("net.minecraft.tags.BlockTags");
+            Object tagClimbable = tagsCls.getField("CLIMBABLE").get(null);
+            Object tagFences = tagsCls.getField("FENCES").get(null);
+            Object tagWalls = tagsCls.getField("WALLS").get(null);
+            Class<?> fenceGateCls = Class.forName("net.minecraft.world.level.block.FenceGateBlock");
             Field[] f = {aabbCls.getField("minX"), aabbCls.getField("minY"), aabbCls.getField("minZ"),
                     aabbCls.getField("maxX"), aabbCls.getField("maxY"), aabbCls.getField("maxZ")};
 
@@ -61,6 +84,7 @@ public final class BlockShapes {
             double[][] s = new double[n][];
             byte[] fl = new byte[n];
             String[] nm = new String[n];
+            float[] fr = new float[n], sp = new float[n], jp = new float[n], bo = new float[n];
             Map<String, double[]> dedupe = new HashMap<>();
             int dynamic = 0;
             for (int id = 0; id < n; id++) {
@@ -82,7 +106,21 @@ public final class BlockShapes {
                     flag |= FLAG_DYNAMIC;
                     dynamic++;
                 }
+                if ((Boolean) isTag.invoke(state, tagClimbable)) {
+                    flag |= FLAG_CLIMBABLE;
+                }
+                Object block = getBlock.invoke(state);
+                if ((Boolean) isTag.invoke(state, tagFences) || (Boolean) isTag.invoke(state, tagWalls) || fenceGateCls.isInstance(block)) {
+                    flag |= FLAG_FENCE_LIKE;
+                }
+                if (isSpecial(name)) {
+                    flag |= FLAG_SPECIAL;
+                }
                 fl[id] = flag;
+                fr[id] = (Float) mFriction.invoke(block);
+                sp[id] = (Float) mSpeed.invoke(block);
+                jp[id] = (Float) mJump.invoke(block);
+                bo[id] = (Float) mBounce.invoke(block);
                 List<?> boxes = (List<?>) toAabbs.invoke(collision.invoke(state, emptyGetter, zero));
                 if (boxes.isEmpty()) {
                     s[id] = EMPTY;
@@ -103,6 +141,10 @@ public final class BlockShapes {
             shapes = s;
             flags = fl;
             names = nm;
+            friction = fr;
+            speedFactor = sp;
+            jumpFactor = jp;
+            bounce = bo;
             log.info("[BlockShapes] " + n + " block states, " + (dedupe.size() + 1) + " distinct shapes, " + dynamic + " context-dependent");
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -117,6 +159,34 @@ public final class BlockShapes {
                 || name.startsWith("Block{minecraft:bubble_column}") || name.contains("shulker_box")
                 || name.startsWith("Block{minecraft:moving_piston}") || name.startsWith("Block{minecraft:piston_head}")
                 || name.startsWith("Block{minecraft:big_dripleaf}");
+    }
+
+    /** 進入時會改變移動的方塊（以名稱判斷） */
+    private static boolean isSpecial(String name) {
+        return name.startsWith("Block{minecraft:cobweb}") || name.startsWith("Block{minecraft:sweet_berry_bush}")
+                || name.startsWith("Block{minecraft:powder_snow}") || name.startsWith("Block{minecraft:bubble_column}")
+                || name.startsWith("Block{minecraft:honey_block}") || name.startsWith("Block{minecraft:scaffolding}")
+                || name.contains("portal}") || name.startsWith("Block{minecraft:end_gateway}");
+    }
+
+    public static float friction(int stateId) {
+        float[] f = friction;
+        return stateId >= 0 && stateId < f.length ? f[stateId] : 0.6f;
+    }
+
+    public static float speedFactor(int stateId) {
+        float[] f = speedFactor;
+        return stateId >= 0 && stateId < f.length ? f[stateId] : 1.0f;
+    }
+
+    public static float jumpFactor(int stateId) {
+        float[] f = jumpFactor;
+        return stateId >= 0 && stateId < f.length ? f[stateId] : 1.0f;
+    }
+
+    public static float bounce(int stateId) {
+        float[] f = bounce;
+        return stateId >= 0 && stateId < f.length ? f[stateId] : 0.0f;
     }
 
     public static boolean loaded() {
@@ -172,10 +242,36 @@ public final class BlockShapes {
         }
     }
 
+    /** 匯入用：直接設定整張表 */
+    static void setAll(double[][] s, byte[] f, String[] n, float[] fr, float[] sp, float[] jp, float[] bo) {
+        // FULL 共用同一個陣列（isFullSolid 用 == 比對）
+        for (int i = 0; i < s.length; i++) {
+            if (java.util.Arrays.equals(s[i], FULL)) {
+                s[i] = FULL;
+            } else if (s[i].length == 0) {
+                s[i] = EMPTY;
+            }
+        }
+        shapes = s;
+        flags = f;
+        names = n;
+        friction = fr;
+        speedFactor = sp;
+        jumpFactor = jp;
+        bounce = bo;
+    }
+
     /** 測試用：直接設定表 */
-    static void setForTest(double[][] s, byte[] f) {
+    public static void setForTest(double[][] s, byte[] f) {
         shapes = s;
         flags = f;
         names = new String[s.length];
+        friction = new float[s.length];
+        speedFactor = new float[s.length];
+        jumpFactor = new float[s.length];
+        bounce = new float[s.length];
+        java.util.Arrays.fill(friction, 0.6f);
+        java.util.Arrays.fill(speedFactor, 1.0f);
+        java.util.Arrays.fill(jumpFactor, 1.0f);
     }
 }
