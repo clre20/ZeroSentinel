@@ -62,7 +62,7 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
     * 外力：擊退、爆炸與風彈、鞘翅滑翔、煙火推進。
     * 坐騎（玩家控制的）：船與竹筏、馬類（馬、驢、騾、骷髏馬、殭屍馬，含蓄力跳躍與後腳站立）、豬（胡蘿蔔釣竿與加速）、快樂惡魂（挽具）、駱駝（衝刺與疾跑加速）。
   * 伺服器送來的屬性、效果、擊退、游泳 / 鞘翅 / 姿勢、傳送、煙火，都等客戶端確實收到（PING 確認）才套用，不用跳過不判定；確認還在路上時兩種情況都試（transaction 夾擊）。
-  * 只模擬 26.1 以上的 Java 客戶端；創造飛行、旁邊有實體推擠、激流三叉戟衝刺時暫不模擬；熾足獸、礦車、鸚鵡螺不模擬；馬在水中或梯子上、駱駝坐下或站起來的動畫中不模擬。
+  * 只模擬 26.1 以上的 Java 客戶端；創造飛行、激流三叉戟衝刺時暫不模擬；旁邊有其他實體時會把推擠算進去（只有水平方向、在推擠上限內，而且重算後完全吻合才接受），算不出來才不判定；熾足獸、礦車、鸚鵡螺不模擬；馬在水中或梯子上、駱駝坐下或站起來的動畫中不模擬。
   * **移動檢查（experimental，只通知）**：偏差 ≥ 0.001 格的 tick 累積到會衰減的緩衝，超過上限就建立事件（分類 Movement）、自動錄製並通知管理員。不扣信用、不警告、不踢出、不回拉。`/zs debug move <玩家>` 可查看偏差分布。
   * 實測：原版客戶端在各種環境約 1 萬 tick 0 次通知；測試客戶端飛行約 1 秒內、水平加速 10% 約 9 秒內通知。
   * 原版 26.3 客戶端在測試服實測（各種障礙物、水與岩漿、被擊退、風彈、鞘翅與煙火），數萬個 tick 偏差全部 < 0.000001 格（逐位相同）。
@@ -282,7 +282,7 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
     * External forces: knockback, explosions and wind charges, elytra gliding, firework boosting.
     * Player-controlled mounts: boats and rafts, horses (horse, donkey, mule, skeleton / zombie horse, including charged jumps and rearing), pigs (carrot on a stick and boosting), happy ghasts (harness), camels (dash and sprint bonus).
   * Attributes, effects, knockback, swimming / elytra / pose, teleports and fireworks sent by the server are applied when the client has actually received them (confirmed with a PING); while the confirmation is still on its way both cases are tried (transaction sandwich).
-  * Only 26.1+ Java clients; creative flight, entity pushing and riptide dashes are skipped for now; striders, minecarts and nautiluses are not simulated; horses in water or on ladders and camels sitting down or standing up are skipped.
+  * Only 26.1+ Java clients; creative flight and riptide dashes are skipped for now; entity pushing is accounted for (horizontal only, within the push limit, and only if the re-simulated tick matches exactly), otherwise the tick is skipped; striders, minecarts and nautiluses are not simulated; horses in water or on ladders and camels sitting down or standing up are skipped.
   * **Movement check (experimental, alerts only)**: ticks with an offset of at least 0.001 blocks add to a decaying buffer; when it passes the limit an event (category Movement) is created, recorded and sent to admins. No trust loss, warnings, kicks or setbacks. `/zs debug move <player>` shows the offset distribution.
   * Tested: the vanilla client produced 0 alerts over ~10,000 ticks in every environment; a test client flying was alerted within ~1 second and a 10% horizontal speed boost within ~9 seconds.
   * With the vanilla 26.3 client on the test server (every obstacle type, water and lava, knockback, wind charges, elytra and fireworks), tens of thousands of ticks matched with offsets below 0.000001 blocks (bit-for-bit identical).

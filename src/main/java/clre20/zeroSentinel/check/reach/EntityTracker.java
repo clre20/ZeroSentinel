@@ -77,10 +77,16 @@ public final class EntityTracker {
         }
     }
 
-    /** 駱駝坐著或可能還在站起來 / 坐下的動畫中（不能移動，時間依伺服器遊戲時間，不判定） */
-    public boolean camelPoseBusy(int id, long now) {
+    /** 駱駝的姿勢：0 = 站著、1 = 坐著（伺服器最後送的）、2 = 剛變更過（3.5 秒內，可能還在動畫中） */
+    public int camelPoseState(int id, long now) {
         TrackedEntity e = entities.get(id);
-        return e != null && e.camel && (e.camelPose < 0 || now - e.camelPoseNanos < 3_500_000_000L);
+        if (e == null || !e.camel) {
+            return 0;
+        }
+        if (now - e.camelPoseNanos < 3_500_000_000L) {
+            return 2;
+        }
+        return e.camelPose < 0 ? 1 : 0;
     }
 
     /** 坐騎的屬性變更（0 = 移動速度、1 = 跳躍力、2 = 重力、3 = 飛行速度、4 = 台階高度） */
@@ -184,6 +190,12 @@ public final class EntityTracker {
     /** 坐騎關係：這些實體坐在 vehicle 上 */
     public void passengers(int vehicle, int[] passengerIds) {
         boolean self = false;
+        // 之前坐在這個坐騎上、這次不在名單內的：已經下來了
+        for (TrackedEntity e : entities.values()) {
+            if (e.passenger && e.vehicle == vehicle) {
+                e.passenger = false;
+            }
+        }
         for (int p : passengerIds) {
             if (p == selfId) {
                 self = true;
@@ -191,6 +203,7 @@ public final class EntityTracker {
             TrackedEntity e = entities.get(p);
             if (e != null) {
                 e.passenger = true;
+                e.vehicle = vehicle;
             }
         }
         if (self) {
@@ -327,6 +340,12 @@ public final class EntityTracker {
 
     /** 範圍內有沒有其他實體（排除 exclude，例如自己坐的船）；r 再加上對方的半寬（大型實體的碰撞箱比較寬） */
     public boolean anyNear(double x, double y, double z, double r, int exclude) {
+        return countNear(x, y, z, r, exclude, 1) > 0;
+    }
+
+    /** 範圍內的其他實體數量（最多數到 max） */
+    public int countNear(double x, double y, double z, double r, int exclude, int max) {
+        int n = 0;
         for (var en : entities.int2ObjectEntrySet()) {
             TrackedEntity e = en.getValue();
             if (en.getIntKey() == exclude || !e.hasPosition() || e.passenger) {
@@ -337,9 +356,11 @@ public final class EntityTracker {
             double s = e.scale == e.scale ? Math.min(e.scale, 16.0) : 16.0;
             double rr = r + e.width * s / 2.0;
             if (dx * dx + dz * dz <= rr * rr && Math.abs(dy) <= 3.0 + e.height * s) {
-                return true;
+                if (++n >= max) {
+                    return n;
+                }
             }
         }
-        return false;
+        return n;
     }
 }

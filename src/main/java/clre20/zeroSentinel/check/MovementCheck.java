@@ -218,7 +218,7 @@ final class MovementCheck {
             return;
         }
         PlayerSim s = m.sim;
-        boolean near = tracker.anyNear(s.x, s.y, s.z, 1.5);
+        int near = tracker.countNear(s.x, s.y, s.z, 1.5, Integer.MIN_VALUE, 8);
         double off = MovementEngine.simulate(m, world::get, near);
         judge(d, m, now);
         if (off >= 1.0E-3 && plugin.getConfigManager().isMovementDebug() && d.movementDebugAllowed(System.nanoTime())) {
@@ -365,16 +365,16 @@ final class MovementCheck {
         } else if (!m.horseSynced) {
             reason = m.serverVehicleMoves > 0 ? "server-move" : "";
             m.serverVehicleMoves = 0;
-        } else if (type == 4 && tracker.camelPoseBusy(id, System.nanoTime())) {
+        } else if (type == 4 && camelBusy(m, tracker.camelPoseState(id, System.nanoTime()), in.forward)) {
             reason = "camel-pose";
-        } else if (tracker.anyNear(h.x, h.y, h.z, type == 3 ? 5.0 : 3.0, id)) {
-            reason = "entity-near";
         } else {
+            int near = tracker.countNear(h.x, h.y, h.z, type == 3 ? 5.0 : 3.0, id, 8);
             pre = h.standing + "/" + h.standCounter + "/" + h.allowStandSliding + " 蓄力 " + h.mountJumpPending + " 地面 " + h.onGround;
             double best = Double.POSITIVE_INFINITY;
             boolean boostPending = m.mountBoostSeq >= 0;
             boolean bestBoost = false;
             boolean bestStand = false;
+            int bestV = 0;
             // 馬類：一般 / 後腳站立 / 使用物品；豬：一般 / 加速已開始（還沒回應 PING 時）
             boolean standPending = type == 1 && m.mountStandSeq >= 0;
             // 馬類 / 駱駝：0 一般、1 強制不能移動、2 使用物品、3 站立旗標已套用（還沒回應 PING 時）
@@ -401,6 +401,7 @@ final class MovementCheck {
                 double o = Math.sqrt(dx * dx + dy * dy + dz * dz);
                 if (o < best) {
                     best = o;
+                    bestV = v;
                     bestBoost = type == 2 && v == 1;
                     bestStand = standApplied;
                     m.horseBest.copyFrom(m.horseCandidate);
@@ -409,6 +410,37 @@ final class MovementCheck {
                     break;
                 }
             }
+            if (reason == null && near > 0 && best > 1.0E-6) {
+                // 實體推擠（同玩家）：水平差距在上限內時當成這個 tick 開始時多了一個水平速度再模擬一次
+                double dx = m.vehX - m.horseBest.x, dy = m.vehY - m.horseBest.y, dz = m.vehZ - m.horseBest.z;
+                double budget = MovementEngine.PUSH_PER_ENTITY * near;
+                if (dx * dx + dz * dz <= budget * budget) {
+                    m.horseCandidate.copyFrom(h);
+                    in.itemUseMultiplier = (horseLike && bestV == 2) || (type == 3 && bestV == 1) ? 0.2F : 1.0F;
+                    if (bestBoost) {
+                        startBoost(m.horseCandidate, m.mountBoostTotal);
+                    }
+                    if (bestStand) {
+                        m.horseCandidate.standing = m.mountStandValue;
+                    }
+                    m.horseCandidate.vx += dx;
+                    m.horseCandidate.vz += dz;
+                    boolean explained = false;
+                    if (m.horseCandidate.tickMount(world::get, in, horseLike && bestV == 1)) {
+                        double ex = m.horseCandidate.x - m.vehX, ey = m.horseCandidate.y - m.vehY, ez = m.horseCandidate.z - m.vehZ;
+                        double o = Math.sqrt(ex * ex + ey * ey + ez * ez);
+                        if (o <= 1.0E-6) {
+                            best = o;
+                            m.horseBest.copyFrom(m.horseCandidate);
+                            explained = true;
+                        }
+                    }
+                    if (!explained && Math.abs(dy) <= 0.01) {
+                        reason = "entity-near";
+                    }
+                }
+            }
+            in.itemUseMultiplier = 1.0F;
             if (reason == null) {
                 off = best;
                 judge = true;
@@ -483,6 +515,28 @@ final class MovementCheck {
         }
     }
 
+    /**
+     * 駱駝不能移動的期間（坐著、站起來 / 坐下的動畫中）：伺服器說坐著時，客戶端在玩家往前時會自己站起來
+     * （Camel.tickRidden，動畫 52 tick），之後就照常模擬；不能只等伺服器的姿勢更新，否則一直坐著就一直不判定。
+     */
+    private static boolean camelBusy(MovementState m, int state, boolean forward) {
+        if (state == 2) {
+            m.camelLocalStand = -1;
+            return true;
+        }
+        if (state == 0) {
+            m.camelLocalStand = -1;
+            return false;
+        }
+        if (m.camelLocalStand < 0) {
+            if (forward) {
+                m.camelLocalStand = m.tickCount;
+            }
+            return true;
+        }
+        return m.tickCount - m.camelLocalStand < 56;
+    }
+
     private static void horseResync(MovementState m, ClientWorld world, String reason) {
         if (reason != null) {
             m.reasons[MovementState.reason(reason)]++;
@@ -505,6 +559,7 @@ final class MovementCheck {
             h.standCounter = 0;
             h.allowStandSliding = false;
             m.mountStandSeq = -1;
+            m.camelLocalStand = -1;
         }
         h.mountYaw = m.vehYaw;
         h.fastLava = m.sim.fastLava;

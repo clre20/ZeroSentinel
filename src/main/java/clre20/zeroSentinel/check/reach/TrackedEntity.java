@@ -14,6 +14,8 @@ final class TrackedEntity {
     double scale = 1.0;
     /** 坐在其他實體上：位置由坐騎決定，不檢查 */
     boolean passenger;
+    /** 坐在哪個實體上（passenger 為 true 時有效） */
+    int vehicle;
     /** 船或竹筏 */
     boolean boat;
     /** 馬類（馬、驢、騾、骷髏馬、殭屍馬）：玩家控制時模擬 */

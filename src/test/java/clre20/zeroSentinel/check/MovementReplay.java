@@ -311,7 +311,7 @@ final class MovementReplay {
                                         m.sim.vx, m.sim.vy, m.sim.vz);
                             }
                         }
-                        off = MovementEngine.simulate(m, src, false);
+                        off = MovementEngine.simulate(m, src, 0);
                     }
                     if (onTick != null) {
                         onTick.accept(new double[]{e.timeMicros() / 1e6, off, m.sim.x, m.sim.y, m.sim.z,

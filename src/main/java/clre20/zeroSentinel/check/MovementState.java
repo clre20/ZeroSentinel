@@ -167,6 +167,8 @@ public final class MovementState {
     long mountDashSeq = -1;
     /** 伺服器移動 / 推動坐騎的次數（重新同步的原因） */
     int serverVehicleMoves;
+    /** 駱駝：伺服器說坐著時，客戶端自己站起來的 tick（-1 = 還沒） */
+    long camelLocalStand = -1;
     /** 伺服器送出坐騎的站立旗標（等客戶端回應 PING 才套用）：序號（-1 = 沒有）、值 */
     long mountStandSeq = -1;
     boolean mountStandValue;

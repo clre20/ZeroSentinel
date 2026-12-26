@@ -16,16 +16,17 @@ public final class MovementEngine {
     private MovementEngine() {
     }
 
+    /** 每個實體每 tick 最多推動的水平速度（Entity.push：每軸 0.05，玩家自己與對方各推一次） */
+    static final double PUSH_PER_ENTITY = 0.1415;
+
     /**
      * 模擬這個 tick 並比對。回傳偏差（不判定時回傳 NaN）。呼叫前要先處理過傳送、坐騎等外部條件。
+     * entityNear = 旁邊可能推擠玩家的實體數量：偏差只在水平方向、且在推擠上限內時，
+     * 把差距當成上一個 tick 結束時的推擠再模擬一次，吻合就照常判定（偏差 0），不能確定才不判定。
      */
-    public static double simulate(MovementState m, BlockSource src, boolean entityNear) {
+    public static double simulate(MovementState m, BlockSource src, int entityNear) {
         PlayerSim s = m.sim;
         m.judged = Double.NaN;
-        if (entityNear) {
-            skip(m, "entity-near");
-            return Double.NaN;
-        }
         m.input.sprinting = m.sprinting;
         double bestOffset = Double.MAX_VALUE;
         String reason = null;
@@ -33,6 +34,7 @@ public final class MovementEngine {
         // 伺服器送出、還沒確認的變更（擊退、屬性…）：客戶端可能已經在這個 tick 前套用，兩種都試
         boolean pending = m.hasPending();
         boolean bestUsedPending = false;
+        int bestVariant = 0;
         for (int p = 0; p < (pending ? 2 : 1) && reason == null; p++) {
             for (int v = 0; v < variants; v++) {
                 m.candidate.copyFrom(s);
@@ -50,11 +52,48 @@ public final class MovementEngine {
                 if (off < bestOffset) {
                     bestOffset = off;
                     bestUsedPending = p == 1;
+                    bestVariant = v;
                     m.best.copyFrom(m.candidate);
                 }
             }
             if (p == 0 && bestOffset <= MATCH) {
                 break;
+            }
+        }
+        if (entityNear > 0 && reason == null && bestOffset > MATCH) {
+            // 實體推擠：推擠在上一個 tick 結束時加到速度上，等於這個 tick 開始時的速度多了一個水平向量
+            double dx = m.rx - m.best.x, dy = m.ry - m.best.y, dz = m.rz - m.best.z;
+            double budget = PUSH_PER_ENTITY * entityNear;
+            boolean pushable = m.hasPos && dx * dx + dz * dz <= budget * budget;
+            boolean explained = false;
+            if (pushable) {
+                m.candidate.copyFrom(s);
+                if (bestUsedPending) {
+                    m.peekApply(m.candidate);
+                }
+                m.candidate.vx += dx;
+                m.candidate.vz += dz;
+                m.input.itemUseMultiplier = bestVariant == 0 ? 1.0F : 0.2F;
+                if (m.candidate.tick(src, m.input)) {
+                    double off = offset(m, m.candidate);
+                    if (off <= MATCH) {
+                        bestOffset = off;
+                        m.best.copyFrom(m.candidate);
+                        explained = true;
+                    }
+                }
+            }
+            if (!explained && (pushable && Math.abs(dy) <= 0.01 || !m.hasPos)) {
+                // 水平差距在推擠範圍內但模擬不出來（例如推擠中又撞牆）：不判定；垂直方向對不上（推擠不會）照常判定
+                m.input.itemUseMultiplier = 1.0F;
+                skip(m, "entity-near");
+                s.copyFrom(m.best);
+                if (m.hasPos) {
+                    s.x = m.rx;
+                    s.y = m.ry;
+                    s.z = m.rz;
+                }
+                return Double.NaN;
             }
         }
         if (bestUsedPending && reason == null) {
@@ -98,7 +137,8 @@ public final class MovementEngine {
                 m.lastBig = String.format("%.6f 預測(%.4f,%.4f,%.4f) 回報(%.4f,%.4f,%.4f) 速度(%.4f,%.4f,%.4f) 地面 %s/%s 按鍵 %s%s%s%s%s%s 疾跑 %s",
                         bestOffset, m.best.x, m.best.y, m.best.z, m.rx, m.ry, m.rz, m.best.vx, m.best.vy, m.best.vz,
                         m.best.onGround, m.clientOnGround, m.input.forward ? "W" : "", m.input.left ? "A" : "", m.input.backward ? "S" : "",
-                        m.input.right ? "D" : "", m.input.jump ? "J" : "", m.input.shift ? "Sh" : "", m.sprinting);
+                        m.input.right ? "D" : "", m.input.jump ? "J" : "", m.input.shift ? "Sh" : "", m.sprinting)
+                        + (entityNear > 0 ? " 旁邊實體 " + entityNear : "");
             }
             if (bestOffset > 0.01) {
                 resync(m, null);
