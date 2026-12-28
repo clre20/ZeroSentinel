@@ -14,6 +14,8 @@ final class TrackedEntity {
     double scale = 1.0;
     /** 坐在其他實體上：位置由坐騎決定，不檢查 */
     boolean passenger;
+    /** 會推擠玩家的實體（生物、船、礦車…；掉落物、投射物、展示實體等不會） */
+    boolean pushes = true;
     /** 坐在哪個實體上（passenger 為 true 時有效） */
     int vehicle;
     /** 船或竹筏 */

@@ -16,12 +16,45 @@ public final class MovementEngine {
     private MovementEngine() {
     }
 
-    /** 每個實體每 tick 最多推動的水平速度（Entity.push：每軸 0.05，玩家自己與對方各推一次） */
-    static final double PUSH_PER_ENTITY = 0.1415;
+    /** 每個實體每 tick 每軸最多推動的速度（Entity.push：每軸 0.05，玩家自己與對方各推一次，共 0.1；留 20% 餘裕） */
+    static final double PUSH_PER_AXIS = 0.12;
+
+    /**
+     * 水平差距 (dx, dz) 能不能是 n 個實體推出來的：每軸不超過 0.12 × n（原版 0.1，留 20% 餘裕）；
+     * （可選）所有實體都在同一側時（signs 的正負號一致且都確定），推擠方向一定朝另一側。
+     */
+    static boolean pushPossible(double dx, double dz, int n, byte[] signs) {
+        double limit = PUSH_PER_AXIS * n + 1.0E-4;
+        if (n <= 0 || Math.abs(dx) > limit || Math.abs(dz) > limit) {
+            return false;
+        }
+        // 方向檢查（同一側的實體只能往另一側推）實測不可靠：客戶端插值後的實體位置跟追蹤到的位置可能差到另一側，
+        // 方向錯判會變成誤判，所以只在 PUSH_DIRECTION_CHECK 開啟時使用（預設關閉）
+        return !PUSH_DIRECTION_CHECK || axisOk(dx, n, signs, 0) && axisOk(dz, n, signs, 1);
+    }
+
+    static boolean PUSH_DIRECTION_CHECK = false;
+
+    private static boolean axisOk(double d, int n, byte[] signs, int axis) {
+        int m = Math.min(n, signs.length / 2);
+        if (m < n) {
+            return true;
+        }
+        int sign = signs[axis];
+        if (sign == 0) {
+            return true;
+        }
+        for (int i = 1; i < m; i++) {
+            if (signs[2 * i + axis] != sign) {
+                return true;
+            }
+        }
+        return d * sign >= -1.0E-4;
+    }
 
     /**
      * 模擬這個 tick 並比對。回傳偏差（不判定時回傳 NaN）。呼叫前要先處理過傳送、坐騎等外部條件。
-     * entityNear = 旁邊可能推擠玩家的實體數量：偏差只在水平方向、且在推擠上限內時，
+     * entityNear = 碰撞箱可能重疊、會推擠玩家的實體數量（方向在 m.pushSigns）：偏差只在水平方向、且在推擠上限與方向內時，
      * 把差距當成上一個 tick 結束時的推擠再模擬一次，吻合就照常判定（偏差 0），不能確定才不判定。
      */
     public static double simulate(MovementState m, BlockSource src, int entityNear) {
@@ -63,8 +96,7 @@ public final class MovementEngine {
         if (entityNear > 0 && reason == null && bestOffset > MATCH) {
             // 實體推擠：推擠在上一個 tick 結束時加到速度上，等於這個 tick 開始時的速度多了一個水平向量
             double dx = m.rx - m.best.x, dy = m.ry - m.best.y, dz = m.rz - m.best.z;
-            double budget = PUSH_PER_ENTITY * entityNear;
-            boolean pushable = m.hasPos && dx * dx + dz * dz <= budget * budget;
+            boolean pushable = m.hasPos && pushPossible(dx, dz, entityNear, m.pushSigns);
             boolean explained = false;
             if (pushable) {
                 m.candidate.copyFrom(s);

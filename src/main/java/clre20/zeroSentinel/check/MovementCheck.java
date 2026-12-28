@@ -218,7 +218,8 @@ final class MovementCheck {
             return;
         }
         PlayerSim s = m.sim;
-        int near = tracker.countNear(s.x, s.y, s.z, 1.5, Integer.MIN_VALUE, 8);
+        int near = tracker.pushers(s.x, s.y, s.z, 0.3 * s.scale, 1.8 * s.scale, pushSince(d), PUSH_SLACK,
+                Integer.MIN_VALUE, m.pushSigns, 8);
         double off = MovementEngine.simulate(m, world::get, near);
         judge(d, m, now);
         if (off >= 1.0E-3 && plugin.getConfigManager().isMovementDebug() && d.movementDebugAllowed(System.nanoTime())) {
@@ -368,7 +369,7 @@ final class MovementCheck {
         } else if (type == 4 && camelBusy(m, tracker.camelPoseState(id, System.nanoTime()), in.forward)) {
             reason = "camel-pose";
         } else {
-            int near = tracker.countNear(h.x, h.y, h.z, type == 3 ? 5.0 : 3.0, id, 8);
+            int near = tracker.pushers(h.x, h.y, h.z, h.mountWidth / 2.0, h.mountHeight, pushSince(d), PUSH_SLACK, id, m.pushSigns, 8);
             pre = h.standing + "/" + h.standCounter + "/" + h.allowStandSliding + " 蓄力 " + h.mountJumpPending + " 地面 " + h.onGround;
             double best = Double.POSITIVE_INFINITY;
             boolean boostPending = m.mountBoostSeq >= 0;
@@ -413,8 +414,7 @@ final class MovementCheck {
             if (reason == null && near > 0 && best > 1.0E-6) {
                 // 實體推擠（同玩家）：水平差距在上限內時當成這個 tick 開始時多了一個水平速度再模擬一次
                 double dx = m.vehX - m.horseBest.x, dy = m.vehY - m.horseBest.y, dz = m.vehZ - m.horseBest.z;
-                double budget = MovementEngine.PUSH_PER_ENTITY * near;
-                if (dx * dx + dz * dz <= budget * budget) {
+                if (MovementEngine.pushPossible(dx, dz, near, m.pushSigns)) {
                     m.horseCandidate.copyFrom(h);
                     in.itemUseMultiplier = (horseLike && bestV == 2) || (type == 3 && bestV == 1) ? 0.2F : 1.0F;
                     if (bestBoost) {
@@ -513,6 +513,16 @@ final class MovementCheck {
         if (judge) {
             judge(d, m, now);
         }
+    }
+
+    /** 推擠判斷的位置放寬（客戶端插值、座標精度） */
+    private static final double PUSH_SLACK = 0.35;
+
+    /** 客戶端現在看到的實體位置最舊可能是多久以前送出的：延遲 + 插值（3 tick）+ 餘裕，最多 1.5 秒 */
+    private static long pushSince(PlayerData d) {
+        long ping = d.transaction().pingMs();
+        long lag = Math.min(1500L, (ping < 0 ? 300L : ping) + 300L);
+        return System.nanoTime() - lag * 1_000_000L;
     }
 
     /**

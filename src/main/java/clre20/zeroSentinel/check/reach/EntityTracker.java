@@ -126,6 +126,7 @@ public final class EntityTracker {
         }
         TrackedEntity e = new TrackedEntity(size[0], size[1]);
         e.boat = typeKey.endsWith("_boat") || typeKey.endsWith("_raft");
+        e.pushes = !NON_PUSHERS.contains(typeKey);
         e.horse = switch (typeKey) {
             case "minecraft:horse", "minecraft:donkey", "minecraft:mule", "minecraft:skeleton_horse", "minecraft:zombie_horse" -> true;
             default -> false;
@@ -341,6 +342,78 @@ public final class EntityTracker {
     /** 範圍內有沒有其他實體（排除 exclude，例如自己坐的船）；r 再加上對方的半寬（大型實體的碰撞箱比較寬） */
     public boolean anyNear(double x, double y, double z, double r, int exclude) {
         return countNear(x, y, z, r, exclude, 1) > 0;
+    }
+
+    /** 不會推擠玩家的實體類型（isPushable 為 false，或不是生物 / 船 / 礦車） */
+    private static final java.util.Set<String> NON_PUSHERS = java.util.Set.of(
+            "minecraft:item", "minecraft:experience_orb", "minecraft:arrow", "minecraft:spectral_arrow", "minecraft:trident",
+            "minecraft:snowball", "minecraft:egg", "minecraft:ender_pearl", "minecraft:eye_of_ender", "minecraft:fireball",
+            "minecraft:small_fireball", "minecraft:dragon_fireball", "minecraft:wither_skull", "minecraft:potion",
+            "minecraft:splash_potion", "minecraft:lingering_potion", "minecraft:experience_bottle", "minecraft:item_frame",
+            "minecraft:glow_item_frame", "minecraft:painting", "minecraft:leash_knot", "minecraft:falling_block", "minecraft:tnt",
+            "minecraft:firework_rocket", "minecraft:area_effect_cloud", "minecraft:marker", "minecraft:block_display",
+            "minecraft:item_display", "minecraft:text_display", "minecraft:interaction", "minecraft:armor_stand",
+            "minecraft:end_crystal", "minecraft:evoker_fangs", "minecraft:llama_spit", "minecraft:shulker_bullet",
+            "minecraft:wind_charge", "minecraft:breeze_wind_charge", "minecraft:lightning_bolt", "minecraft:ominous_item_spawner",
+            "minecraft:fishing_bobber");
+
+    /**
+     * 可能推到這個碰撞箱的實體數量（Entity.push 只在碰撞箱重疊時發生）。
+     * 客戶端看到的是插值後、比較舊的位置，所以 since 之後的每個位置（加上 since 當時的位置）都算，再放寬 slack。
+     * signs 每個實體寫入兩個值：(自己 − 實體) 在 X、Z 的正負號（位置不確定時為 0），推擠方向就是這個方向。
+     */
+    public int pushers(double x, double y, double z, double halfWidth, double height, long since, double slack,
+                       int exclude, byte[] signs, int max) {
+        int n = 0;
+        for (var en : entities.int2ObjectEntrySet()) {
+            TrackedEntity e = en.getValue();
+            if (en.getIntKey() == exclude || !e.hasPosition() || e.passenger || !e.pushes) {
+                continue;
+            }
+            double s = e.scale == e.scale ? Math.min(e.scale, 16.0) : 16.0;
+            double rx = halfWidth + e.width * s / 2.0 + slack;
+            boolean overlap = false;
+            int sx = 0, sz = 0;
+            boolean first = true;
+            int count = e.count();
+            for (int i = 0; i < count; i++) {
+                int idx = e.index(i);
+                double ex = e.x(idx), ey = e.y(idx), ez = e.z(idx);
+                if (Math.abs(ex - x) < rx && Math.abs(ez - z) < rx
+                        && ey < y + height + slack && ey + e.height * s > y - slack) {
+                    overlap = true;
+                }
+                // 差距小於 slack 的軸：客戶端插值後的位置可能在另一側，方向不確定
+                int cx = x - ex > slack ? 1 : x - ex < -slack ? -1 : 0;
+                int cz = z - ez > slack ? 1 : z - ez < -slack ? -1 : 0;
+                if (first) {
+                    sx = cx;
+                    sz = cz;
+                    first = false;
+                } else {
+                    if (cx != sx) {
+                        sx = 0;
+                    }
+                    if (cz != sz) {
+                        sz = 0;
+                    }
+                }
+                // 比 since 還舊的位置只算一個（since 當時客戶端可能還看到它）
+                if (e.time(idx) < since) {
+                    break;
+                }
+            }
+            if (overlap) {
+                if (signs != null && 2 * n + 1 < signs.length) {
+                    signs[2 * n] = (byte) sx;
+                    signs[2 * n + 1] = (byte) sz;
+                }
+                if (++n >= max) {
+                    return n;
+                }
+            }
+        }
+        return n;
     }
 
     /** 範圍內的其他實體數量（最多數到 max） */
