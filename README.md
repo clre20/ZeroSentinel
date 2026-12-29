@@ -16,7 +16,7 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
 * **防崩服與異常封包檢查**：
   * 防崩服：座標為 NaN 或超出世界、手持格越界、鐵砧名稱 / Tab 補全 / 插件訊息 / 書本 / 告示牌內容超過上限。預設直接擋下封包、警告並扣信用，30 秒內累積 3 次踢出。
   * 異常封包：視角超出範圍、確認不存在的傳送、沒有權限卻回報飛行、非創造模式送出創造物品欄、攻擊或互動自己。預設警告並扣信用，不會因次數踢出。
-  * 重複送出疾跑狀態：只通知管理員。
+  * 重複送出疾跑狀態、視角沒變卻送出視角（1.18.0，騎乘中不檢查）：只通知管理員。
   * 每條規則的處理（只通知 / 警告 / 踢出）都能在 `checks.packets.actions` 調整，或在 `checks.packets.disabled` 關閉。
   * 基岩版一律只通知（封包由 Geyser 產生），防崩服的封包照樣擋下；異常封包類預設不檢查基岩版。
   * 正式服兩週觀察：所有正常玩家 0 次觸發（只抓到合法模組的規則已在 1.3.0 移除）。
@@ -60,9 +60,9 @@ ZeroSentinel 是一款專為 Paper (Minecraft 26.3+) 伺服器設計的反作弊
     * 水與岩漿：流動推力、游泳、水中跳躍與下沉、跳出水面、深海漫遊、海豚的恩典、游泳 / 爬行姿勢。
     * 環境方塊：梯子、藤蔓、鷹架、蜘蛛網、甜莓叢、細雪（含皮革靴）、蜂蜜塊、泡泡柱、黏液塊與床的反彈。
     * 外力：擊退、爆炸與風彈、鞘翅滑翔、煙火推進。
-    * 坐騎（玩家控制的）：船與竹筏、馬類（馬、驢、騾、骷髏馬、殭屍馬，含蓄力跳躍與後腳站立）、豬（胡蘿蔔釣竿與加速）、快樂惡魂（挽具）、駱駝（衝刺與疾跑加速）。
+    * 坐騎（玩家控制的）：船與竹筏、馬類（馬、驢、騾、骷髏馬、殭屍馬，含蓄力跳躍與後腳站立）、豬（胡蘿蔔釣竿與加速）、快樂惡魂（挽具）、駱駝（衝刺與疾跑加速）、熾足獸（扭曲蕈釣竿、站在岩漿上、受凍減速）。
   * 伺服器送來的屬性、效果、擊退、游泳 / 鞘翅 / 姿勢、傳送、煙火，都等客戶端確實收到（PING 確認）才套用，不用跳過不判定；確認還在路上時兩種情況都試（transaction 夾擊）。
-  * 只模擬 26.1 以上的 Java 客戶端；創造飛行、激流三叉戟衝刺時暫不模擬；碰撞箱重疊、會推人的實體會把推擠算進去（只有水平方向、每軸在推擠上限內，而且重算後完全吻合才接受），算不出來才不判定；熾足獸、礦車、鸚鵡螺不模擬；馬在水中或梯子上、駱駝坐下或站起來的動畫中不模擬。
+  * 只模擬 26.1 以上的 Java 客戶端；創造飛行、激流三叉戟衝刺時暫不模擬；碰撞箱重疊、會推人的實體會把推擠算進去（只有水平方向、每軸在推擠上限內，而且重算後完全吻合才接受；上限依實體寬度照原版公式計算，例如羊約 0.054 格/tick），算不出來才不判定；礦車、鸚鵡螺不模擬；馬在水中或梯子上、駱駝坐下或站起來的動畫中不模擬。
   * **移動檢查（experimental，只通知）**：偏差 ≥ 0.001 格的 tick 累積到會衰減的緩衝，超過上限就建立事件（分類 Movement）、自動錄製並通知管理員。不扣信用、不警告、不踢出、不回拉。`/zs debug move <玩家>` 可查看偏差分布。
   * 實測：原版客戶端在各種環境約 1 萬 tick 0 次通知；測試客戶端飛行約 1 秒內、水平加速 10% 約 9 秒內通知。
   * 原版 26.3 客戶端在測試服實測（各種障礙物、水與岩漿、被擊退、風彈、鞘翅與煙火），數萬個 tick 偏差全部 < 0.000001 格（逐位相同）。
@@ -236,7 +236,7 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
 * **Crash-exploit & bad-packet checks**:
   * Crash exploits: NaN or out-of-world positions, out-of-range hotbar slots, and oversized anvil names, tab completions, plugin messages, books and signs. By default the packet is blocked, the player is warned and loses trust, and 3 hits within 30 seconds kick.
   * Bad packets: out-of-range pitch, confirming a teleport that was never sent, flying without permission, creative inventory actions outside creative, attacking or interacting with yourself. By default they warn and deduct trust but never kick by count.
-  * Repeated sprint state: alerts staff only.
+  * Repeated sprint state, and a rotation packet whose angles did not change (1.18.0, not checked while riding): alert staff only.
   * Each rule's action (alert / warn / kick) is configurable under `checks.packets.actions`, or a rule can be turned off in `checks.packets.disabled`.
   * Bedrock players are always alert-only (their packets come from Geyser) while crash packets are still blocked; bad-packet rules skip Bedrock by default.
   * Two weeks of production observation: zero hits from legitimate players (the only rule that caught legitimate mods was removed in 1.3.0).
@@ -280,9 +280,9 @@ ZeroSentinel is an anti-cheat plugin for Paper (Minecraft 26.3+) servers, built 
     * Water and lava: currents, swimming, jumping and sinking in liquids, jumping out of water, Depth Strider, Dolphin's Grace, swimming / crawling pose.
     * Special blocks: ladders, vines, scaffolding, cobwebs, sweet berry bushes, powder snow (including leather boots), honey blocks, bubble columns, slime block and bed bounces.
     * External forces: knockback, explosions and wind charges, elytra gliding, firework boosting.
-    * Player-controlled mounts: boats and rafts, horses (horse, donkey, mule, skeleton / zombie horse, including charged jumps and rearing), pigs (carrot on a stick and boosting), happy ghasts (harness), camels (dash and sprint bonus).
+    * Player-controlled mounts: boats and rafts, horses (horse, donkey, mule, skeleton / zombie horse, including charged jumps and rearing), pigs (carrot on a stick and boosting), happy ghasts (harness), camels (dash and sprint bonus), striders (warped fungus on a stick, walking on lava, cold slowdown).
   * Attributes, effects, knockback, swimming / elytra / pose, teleports and fireworks sent by the server are applied when the client has actually received them (confirmed with a PING); while the confirmation is still on its way both cases are tried (transaction sandwich).
-  * Only 26.1+ Java clients; creative flight and riptide dashes are skipped for now; pushing by overlapping entities that can push is accounted for (horizontal only, within the per-axis push limit, and only if the re-simulated tick matches exactly), otherwise the tick is skipped; striders, minecarts and nautiluses are not simulated; horses in water or on ladders and camels sitting down or standing up are skipped.
+  * Only 26.1+ Java clients; creative flight and riptide dashes are skipped for now; pushing by overlapping entities that can push is accounted for (horizontal only, within the per-axis push limit computed from each entity's width with the vanilla formula, e.g. about 0.054 blocks/tick for a sheep, and only if the re-simulated tick matches exactly), otherwise the tick is skipped; minecarts and nautiluses are not simulated; horses in water or on ladders and camels sitting down or standing up are skipped.
   * **Movement check (experimental, alerts only)**: ticks with an offset of at least 0.001 blocks add to a decaying buffer; when it passes the limit an event (category Movement) is created, recorded and sent to admins. No trust loss, warnings, kicks or setbacks. `/zs debug move <player>` shows the offset distribution.
   * Tested: the vanilla client produced 0 alerts over ~10,000 ticks in every environment; a test client flying was alerted within ~1 second and a 10% horizontal speed boost within ~9 seconds.
   * With the vanilla 26.3 client on the test server (every obstacle type, water and lava, knockback, wind charges, elytra and fireworks), tens of thousands of ticks matched with offsets below 0.000001 blocks (bit-for-bit identical).

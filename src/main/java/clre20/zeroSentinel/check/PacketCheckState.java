@@ -36,6 +36,39 @@ public final class PacketCheckState {
         return dup ? PacketRule.DUPLICATE_SPRINT : null;
     }
 
+    private float lastYaw, lastPitch;
+    private boolean hasRotation;
+    /** 下一個視角封包不判定（確認傳送後客戶端會回報一次位置與視角，可能跟上一次相同） */
+    private boolean skipNextRotation = true;
+    /** 這個時間之前的視角封包不判定（伺服器剛設定過視角、剛下坐騎） */
+    private long rotationExemptUntil;
+
+    /** 伺服器設定玩家視角（傳送、/rotate、面向某處）或玩家上下坐騎：lag 時間內不判定，之後的第一個也不判定 */
+    void exemptRotation(long until) {
+        if (until - rotationExemptUntil > 0) {
+            rotationExemptUntil = until;
+        }
+        skipNextRotation = true;
+    }
+
+    /**
+     * 客戶端回報視角。exempt = 呼叫端判斷不檢查（基岩版、舊版客戶端、騎乘中），角度仍會記錄。
+     */
+    PacketRule onRotation(float yaw, float pitch, long now, boolean exempt) {
+        PacketRule r = null;
+        if (!exempt && hasRotation && !skipNextRotation && now - rotationExemptUntil > 0) {
+            // 不檢查「視角大幅跳動」：Tweakeroo 等合法模組放方塊時會先送一個指定方向的視角再送回原本的（正式服錄製實測）
+            if (yaw == lastYaw && pitch == lastPitch) {
+                r = PacketRule.DUPLICATE_ROTATION;
+            }
+        }
+        skipNextRotation = false;
+        lastYaw = yaw;
+        lastPitch = pitch;
+        hasRotation = true;
+        return r;
+    }
+
     /** 伺服器送出傳送 */
     void onTeleportSent(int id) {
         teleportIds[teleportCount++ % TELEPORT_RING] = id;
@@ -48,6 +81,7 @@ public final class PacketCheckState {
      * 客戶端確認傳送：確認一個比伺服器送過的都還新的 ID 是不可能的（較舊、已不在紀錄中的 ID 不判定）。
      */
     PacketRule onTeleportConfirm(int id) {
+        skipNextRotation = true;
         if (teleportCount == 0) {
             return null;
         }

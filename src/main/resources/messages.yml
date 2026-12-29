@@ -134,6 +134,7 @@ checks:
     invalid-rotation: '視角超出範圍'
     invalid-slot: '手持格越界'
     duplicate-sprint: '重複送出疾跑狀態'
+    duplicate-rotation: '視角沒變卻送出視角'
     invalid-teleport-confirm: '確認了不存在的傳送'
     illegal-flight: '沒有飛行權限卻回報飛行'
     illegal-creative: '非創造模式卻送出創造物品欄'

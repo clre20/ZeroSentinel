@@ -14,6 +14,8 @@ public enum PacketRule {
     INVALID_ROTATION("invalid-rotation", false, false, Action.WARN),
     INVALID_SLOT("invalid-slot", true, true, Action.KICK),
     DUPLICATE_SPRINT("duplicate-sprint", false, false, Action.ALERT),
+    /** 視角封包的角度跟上一個完全相同（原版只在視角有變時才送；騎乘時每 tick 都送，不判定）；1.18.0 起，只通知 */
+    DUPLICATE_ROTATION("duplicate-rotation", false, false, Action.ALERT),
     INVALID_TELEPORT_CONFIRM("invalid-teleport-confirm", false, false, Action.WARN),
     ILLEGAL_FLIGHT("illegal-flight", false, false, Action.WARN),
     ILLEGAL_CREATIVE("illegal-creative", false, true, Action.WARN),

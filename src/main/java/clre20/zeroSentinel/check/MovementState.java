@@ -49,6 +49,7 @@ public final class MovementState {
             n++;
         }
         if (n > 0) {
+            serverVelTicks = 3;
             System.arraycopy(pendSeq, n, pendSeq, 0, pendCount - n);
             System.arraycopy(pendAction, n, pendAction, 0, pendCount - n);
             for (int i = pendCount - n; i < pendCount; i++) {
@@ -167,7 +168,18 @@ public final class MovementState {
     long mountDashSeq = -1;
     /** 伺服器移動 / 推動坐騎的次數（重新同步的原因） */
     int serverVehicleMoves;
+    /** 伺服器送出坐騎的速度（等 PING 確認才套用）：序號（-1 = 沒有）、速度 */
+    long mountVelSeq = -1;
+    double mountVelX, mountVelY, mountVelZ;
     /** 推擠玩家 / 坐騎的實體方向（每個實體 X、Z 兩個正負號，見 EntityTracker.pushers） */
+    /** 除錯：這個 tick 的推擠計算結果 */
+    String pushDebug;
+    /** 開啟移動除錯時才產生 pushDebug（避免每個 tick 建立字串） */
+    boolean pushDebugOn;
+    /** 前一個 tick 不能確定的推擠可能留下的速度（每軸） */
+    double pushCarry;
+    /** 剛套用伺服器送來的變更（速度封包等）後還剩幾個 tick 用寬鬆的推擠上限 */
+    int serverVelTicks;
     final byte[] pushSigns = new byte[16];
     /** 駱駝：伺服器說坐著時，客戶端自己站起來的 tick（-1 = 還沒） */
     long camelLocalStand = -1;
@@ -204,6 +216,8 @@ public final class MovementState {
     public final PlayerSim sim = new PlayerSim();
     final PlayerSim candidate = new PlayerSim();
     final PlayerSim best = new PlayerSim();
+    /** 推擠不能確定時沿用的狀態（加上推擠後模擬的結果） */
+    final PlayerSim pushFallback = new PlayerSim();
     public final PlayerSim.Input input = new PlayerSim.Input();
 
     public boolean synced;

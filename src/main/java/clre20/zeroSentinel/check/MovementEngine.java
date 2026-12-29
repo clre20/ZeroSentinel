@@ -35,6 +35,25 @@ public final class MovementEngine {
 
     static boolean PUSH_DIRECTION_CHECK = false;
 
+    /**
+     * 玩家推擠上限的餘裕：羊圍欄實測（3,643 tick）吻合的推擠最多到理論上限的 95%，
+     * 偶爾有一個 tick 到 105%（客戶端實體 tick 順序改變時，兩次推擠落在同一個 tick），留 25%。
+     */
+    static final double PUSH_MARGIN = 1.25;
+
+    /**
+     * 玩家的水平差距 (dx, dz) 能不能是實體推出來的：每軸不超過 limit（EntityTracker.lastPushLimit，各實體 0.05 × √dd 的加總）
+     * × 1.25，再加上前一個 tick 不能確定的推擠留下的速度（carry）。
+     * 客戶端只有其他實體的 tick 會推本地玩家（EntitySelector.pushableBy），所以每個實體每 tick 只推一次。
+     */
+    static boolean pushPossible(double dx, double dz, int n, double limit, double carry, byte[] signs) {
+        double l = limit * PUSH_MARGIN + carry + 1.0E-4;
+        if (n <= 0 || Math.abs(dx) > l || Math.abs(dz) > l) {
+            return false;
+        }
+        return !PUSH_DIRECTION_CHECK || axisOk(dx, n, signs, 0) && axisOk(dz, n, signs, 1);
+    }
+
     private static boolean axisOk(double d, int n, byte[] signs, int axis) {
         int m = Math.min(n, signs.length / 2);
         if (m < n) {
@@ -58,7 +77,16 @@ public final class MovementEngine {
      * 把差距當成上一個 tick 結束時的推擠再模擬一次，吻合就照常判定（偏差 0），不能確定才不判定。
      */
     public static double simulate(MovementState m, BlockSource src, int entityNear) {
+        return simulate(m, src, entityNear, PUSH_PER_AXIS * entityNear / PUSH_MARGIN);
+    }
+
+    public static double simulate(MovementState m, BlockSource src, int entityNear, double pushLimit) {
         PlayerSim s = m.sim;
+        double carry = m.pushCarry;
+        m.pushCarry = 0.0;
+        if (m.serverVelTicks > 0) {
+            m.serverVelTicks--;
+        }
         m.judged = Double.NaN;
         m.input.sprinting = m.sprinting;
         double bestOffset = Double.MAX_VALUE;
@@ -93,33 +121,72 @@ public final class MovementEngine {
                 break;
             }
         }
+        if (entityNear > 0 && pending | m.serverVelTicks > 0) {
+            // 伺服器端的推擠會把伺服器算的速度送給玩家（速度封包），客戶端套用速度與推擠的先後無法確定：
+            // 速度封包還沒確認或剛套用的 3 個 tick 內，改用 1.16.0 的寬鬆上限（每個實體每軸 0.12）
+            pushLimit = Math.max(pushLimit, PUSH_PER_AXIS * entityNear / PUSH_MARGIN);
+        }
         if (entityNear > 0 && reason == null && bestOffset > MATCH) {
             // 實體推擠：推擠在上一個 tick 結束時加到速度上，等於這個 tick 開始時的速度多了一個水平向量
             double dx = m.rx - m.best.x, dy = m.ry - m.best.y, dz = m.rz - m.best.z;
-            boolean pushable = m.hasPos && pushPossible(dx, dz, entityNear, m.pushSigns);
+            boolean pushable = m.hasPos && pushPossible(dx, dz, entityNear, pushLimit, carry, m.pushSigns);
             boolean explained = false;
-            if (pushable) {
+            boolean ticked = false;
+            // 伺服器設定的速度（還沒確認）跟推擠的先後不確定：有待確認的變更時，套用與不套用兩種都試
+            for (int p = 0; !explained && p < (pending && m.hasPos ? 2 : 1); p++) {
+                boolean usePending = p == 0 ? bestUsedPending : !bestUsedPending;
+                double px = dx, pz = dz;
+                if (p == 1) {
+                    // 另一種變體的差距要另外算（不推擠時模擬到哪裡）
+                    m.candidate.copyFrom(s);
+                    if (usePending) {
+                        m.peekApply(m.candidate);
+                    }
+                    m.input.itemUseMultiplier = bestVariant == 0 ? 1.0F : 0.2F;
+                    if (!m.candidate.tick(src, m.input)) {
+                        break;
+                    }
+                    px = m.rx - m.candidate.x;
+                    pz = m.rz - m.candidate.z;
+                    if (Math.abs(m.ry - m.candidate.y) > 0.01 || !pushPossible(px, pz, entityNear, pushLimit, carry, m.pushSigns)) {
+                        break;
+                    }
+                } else if (!pushable) {
+                    continue;
+                }
                 m.candidate.copyFrom(s);
-                if (bestUsedPending) {
+                if (usePending) {
                     m.peekApply(m.candidate);
                 }
-                m.candidate.vx += dx;
-                m.candidate.vz += dz;
+                m.candidate.vx += px;
+                m.candidate.vz += pz;
                 m.input.itemUseMultiplier = bestVariant == 0 ? 1.0F : 0.2F;
                 if (m.candidate.tick(src, m.input)) {
                     double off = offset(m, m.candidate);
+                    if (!ticked || off <= MATCH) {
+                        m.pushFallback.copyFrom(m.candidate);
+                    }
+                    ticked = true;
                     if (off <= MATCH) {
                         bestOffset = off;
+                        bestUsedPending = usePending;
                         m.best.copyFrom(m.candidate);
                         explained = true;
                     }
                 }
             }
+            if (m.pushDebugOn) {
+                m.pushDebug = String.format("推擠 n=%d dx=%.4f dz=%.4f dy=%.4f 上限 %.4f+%.4f %s", entityNear, dx, dz, dy,
+                        pushLimit * PUSH_MARGIN, carry, explained ? "吻合" : pushable ? "不判定" : m.hasPos ? "超出" : "沒有位置");
+            }
             if (!explained && (pushable && Math.abs(dy) <= 0.01 || !m.hasPos)) {
                 // 水平差距在推擠範圍內但模擬不出來（例如推擠中又撞牆）：不判定；垂直方向對不上（推擠不會）照常判定
                 m.input.itemUseMultiplier = 1.0F;
                 skip(m, "entity-near");
-                s.copyFrom(m.best);
+                // 推擠多半還是發生了：速度用加上差距後模擬的結果，剩下的誤差（最多差距的 91%，地面摩擦）留給下一個 tick
+                s.copyFrom(pushable && ticked ? m.pushFallback : m.best);
+                // 沒有回報位置（客戶端這個 tick 幾乎沒動）：推擠多大不知道，下一個 tick 多容許一次推擠上限（最多累積 4 次）
+                m.pushCarry = pushable ? Math.max(Math.abs(dx), Math.abs(dz)) * 0.91 : Math.min(pushLimit * PUSH_MARGIN + carry, pushLimit * PUSH_MARGIN * 4);
                 if (m.hasPos) {
                     s.x = m.rx;
                     s.y = m.ry;
@@ -131,6 +198,7 @@ public final class MovementEngine {
         if (bestUsedPending && reason == null) {
             // 客戶端已經套用了（PING 的回應還在路上）：之後不再重複套用
             m.applyAll();
+            m.serverVelTicks = 3;
         }
         m.input.itemUseMultiplier = 1.0F;
         if (reason != null) {

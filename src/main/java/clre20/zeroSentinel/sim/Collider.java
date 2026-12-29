@@ -45,12 +45,17 @@ public final class Collider {
         this.owner = owner;
     }
 
+    /** 熾足獸：岩漿源頭方塊上方可以站（LiquidBlock.getCollisionShape 的 STABLE_SHAPE，高 0.5） */
+    private boolean ctxStandOnLava;
+    private static final double[] LAVA_STABLE = {0, 0, 0, 1, 0.5, 1};
+
     private void readContext() {
         if (owner != null) {
             ctxBottom = owner.y;
             ctxDescending = owner.curShift;
             ctxFallDistance = owner.fallDistance;
             ctxLeatherBoots = owner.leatherBoots;
+            ctxStandOnLava = owner.mount && owner.mountType == 5;
         }
     }
 
@@ -105,6 +110,19 @@ public final class Collider {
                     int cf = BlockShapes.flags(id);
                     if ((cf & (BlockShapes.FLAG_SCAFFOLDING | BlockShapes.FLAG_POWDER_SNOW)) != 0) {
                         shape = contextShape(id, cf, y);
+                    } else if (ctxStandOnLava && shape.length == 0) {
+                        int fl = BlockShapes.fluid(id);
+                        if ((fl & BlockShapes.FL_TYPE_MASK) == BlockShapes.FL_LAVA && (fl & BlockShapes.FL_SOURCE) != 0
+                                && ctxBottom > y + 0.5 - 1.0E-5F) {
+                            int above = world.block(x, y + 1, z);
+                            if (above < 0) {
+                                status |= UNKNOWN;
+                                continue;
+                            }
+                            if ((BlockShapes.fluid(above) & BlockShapes.FL_TYPE_MASK) != BlockShapes.FL_LAVA) {
+                                shape = LAVA_STABLE;
+                            }
+                        }
                     }
                     if (shape.length == 0) {
                         continue;

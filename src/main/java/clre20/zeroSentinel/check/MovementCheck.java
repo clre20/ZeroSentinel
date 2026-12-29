@@ -220,7 +220,14 @@ final class MovementCheck {
         PlayerSim s = m.sim;
         int near = tracker.pushers(s.x, s.y, s.z, 0.3 * s.scale, 1.8 * s.scale, pushSince(d), PUSH_SLACK,
                 Integer.MIN_VALUE, m.pushSigns, 8);
-        double off = MovementEngine.simulate(m, world::get, near);
+        m.pushDebugOn = plugin.getConfigManager().isMovementDebug();
+        double off = MovementEngine.simulate(m, world::get, near, tracker.lastPushLimit);
+        if (m.pushDebug != null) {
+            if (plugin.getConfigManager().isMovementDebug()) {
+                plugin.getLogger().info("[移動除錯] " + d.name() + " " + m.pushDebug);
+            }
+            m.pushDebug = null;
+        }
         judge(d, m, now);
         if (off >= 1.0E-3 && plugin.getConfigManager().isMovementDebug() && d.movementDebugAllowed(System.nanoTime())) {
             plugin.getLogger().info("[移動除錯] " + d.name() + " " + m.lastBig);
@@ -379,12 +386,19 @@ final class MovementCheck {
             // 馬類：一般 / 後腳站立 / 使用物品；豬：一般 / 加速已開始（還沒回應 PING 時）
             boolean standPending = type == 1 && m.mountStandSeq >= 0;
             // 馬類 / 駱駝：0 一般、1 強制不能移動、2 使用物品、3 站立旗標已套用（還沒回應 PING 時）
-            int variants = type == 2 ? (boostPending ? 2 : 1) : type == 3 ? (prevUsing ? 2 : 1) : standPending ? 4 : prevUsing ? 3 : 2;
+            int variants = type == 2 || type == 5 ? (boostPending ? 2 : 1) : type == 3 ? (prevUsing ? 2 : 1) : standPending ? 4 : prevUsing ? 3 : 2;
             boolean horseLike = type == 1 || type == 4;
-            for (int v = 0; v < variants; v++) {
+            boolean velPending = m.mountVelSeq >= 0;
+            boolean bestVel = false;
+            for (int vv = 0; vv < (velPending ? 2 : 1) * variants; vv++) {
+                int v = vv % variants;
+                boolean velApplied = vv >= variants;
                 m.horseCandidate.copyFrom(h);
+                if (velApplied) {
+                    setVel(m.horseCandidate, m);
+                }
                 in.itemUseMultiplier = (horseLike && v == 2) || (type == 3 && v == 1) ? 0.2F : 1.0F;
-                if (type == 2 && v == 1) {
+                if ((type == 2 || type == 5) && v == 1) {
                     startBoost(m.horseCandidate, m.mountBoostTotal);
                 }
                 if (horseLike && v == 2 && !prevUsing) {
@@ -403,7 +417,8 @@ final class MovementCheck {
                 if (o < best) {
                     best = o;
                     bestV = v;
-                    bestBoost = type == 2 && v == 1;
+                    bestVel = velApplied;
+                    bestBoost = (type == 2 || type == 5) && v == 1;
                     bestStand = standApplied;
                     m.horseBest.copyFrom(m.horseCandidate);
                 }
@@ -416,6 +431,9 @@ final class MovementCheck {
                 double dx = m.vehX - m.horseBest.x, dy = m.vehY - m.horseBest.y, dz = m.vehZ - m.horseBest.z;
                 if (MovementEngine.pushPossible(dx, dz, near, m.pushSigns)) {
                     m.horseCandidate.copyFrom(h);
+                    if (bestVel) {
+                        setVel(m.horseCandidate, m);
+                    }
                     in.itemUseMultiplier = (horseLike && bestV == 2) || (type == 3 && bestV == 1) ? 0.2F : 1.0F;
                     if (bestBoost) {
                         startBoost(m.horseCandidate, m.mountBoostTotal);
@@ -450,6 +468,9 @@ final class MovementCheck {
                 if (bestStand) {
                     m.mountStandSeq = -1;
                 }
+                if (bestVel) {
+                    m.mountVelSeq = -1;
+                }
             }
         }
         if (judge) {
@@ -466,7 +487,7 @@ final class MovementCheck {
                 m.record(off);
                 m.judged = off;
                 if (off >= 1.0E-3) {
-                    m.lastBig = String.format((type == 2 ? "豬" : type == 3 ? "快樂惡魂" : type == 4 ? "駱駝" : "馬") + " %.6f 預測(%.4f,%.4f,%.4f) 回報(%.4f,%.4f,%.4f) 速度(%.4f,%.4f,%.4f) 地面 %s 按鍵 %s%s%s%s",
+                    m.lastBig = String.format((type == 2 ? "豬" : type == 3 ? "快樂惡魂" : type == 4 ? "駱駝" : type == 5 ? "熾足獸" : "馬") + " %.6f 預測(%.4f,%.4f,%.4f) 回報(%.4f,%.4f,%.4f) 速度(%.4f,%.4f,%.4f) 地面 %s 按鍵 %s%s%s%s",
                             off, m.horseBest.x, m.horseBest.y, m.horseBest.z, m.vehX, m.vehY, m.vehZ,
                             m.horseBest.vx, m.horseBest.vy, m.horseBest.vz, m.horseBest.onGround,
                             in.forward ? "W" : "", in.left ? "A" : "", in.backward ? "S" : "", in.right ? "D" : "")
@@ -477,8 +498,9 @@ final class MovementCheck {
                 }
             }
             if (off > 0.01) {
-                // 偏差太大：位置拉回回報的，暖身只給 1 tick（一直偏差的作弊每 2 個 tick 仍會被判定一次）
-                horseResync(m, world, null);
+                // 偏差太大：位置已拉回回報的；速度保留模擬的（照原版物理收斂，不用位移重新估計，
+                // 否則像熾足獸在岩漿裡上浮這種速度關係特殊的情況會一直估錯、一直偏差）。
+                // 暖身只給 1 tick（一直偏差的作弊每 2 個 tick 仍會被判定一次）
                 m.horseWarmup = 1;
             }
         } else if (ok) {
@@ -532,6 +554,7 @@ final class MovementCheck {
     private static boolean camelBusy(MovementState m, int state, boolean forward) {
         if (state == 2) {
             m.camelLocalStand = -1;
+            m.mountVelSeq = -1;
             return true;
         }
         if (state == 0) {
@@ -697,23 +720,31 @@ final class MovementCheck {
     /** 原版 AttributeInstance.calculateValue（去掉疾跑修正，模擬時自己乘） */
     static double attributeValue(com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.Property prop,
                                          boolean skipSprint) {
+        return attributeValue(prop, skipSprint ? "minecraft:sprinting" : null);
+    }
+
+    /** 屬性值（略過指定名稱的修飾；客戶端會自己加上的修飾，例如疾跑、熾足獸受凍） */
+    static double attributeValue(com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.Property prop,
+                                 String skip) {
         double base = prop.getValue();
         double add = 0;
         for (var mod : prop.getModifiers()) {
-            if (mod.getOperation() == com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.ADDITION) {
+            if (mod.getOperation() == com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.ADDITION
+                    && (skip == null || !mod.getName().toString().equals(skip))) {
                 add += mod.getAmount();
             }
         }
         double v = base + add;
         double result = v;
         for (var mod : prop.getModifiers()) {
-            if (mod.getOperation() == com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.MULTIPLY_BASE) {
+            if (mod.getOperation() == com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.MULTIPLY_BASE
+                    && (skip == null || !mod.getName().toString().equals(skip))) {
                 result += v * mod.getAmount();
             }
         }
         for (var mod : prop.getModifiers()) {
             if (mod.getOperation() == com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.MULTIPLY_TOTAL) {
-                if (skipSprint && mod.getName().toString().equals("minecraft:sprinting")) {
+                if (skip != null && mod.getName().toString().equals(skip)) {
                     continue;
                 }
                 result *= 1.0 + mod.getAmount();
@@ -807,6 +838,10 @@ final class MovementCheck {
         MovementState m = d.movementOrNull();
         if (m != null) {
             m.applyPending(seq);
+            if (m.mountVelSeq >= 0 && seq >= m.mountVelSeq) {
+                setVel(m.horseSim, m);
+                m.mountVelSeq = -1;
+            }
             if (m.mountStandSeq >= 0 && seq >= m.mountStandSeq) {
                 m.horseSim.standing = m.mountStandValue;
                 m.mountStandSeq = -1;
@@ -830,6 +865,25 @@ final class MovementCheck {
         s.boosting = true;
         s.boostTime = 0;
         s.boostTotal = total;
+    }
+
+    private static void setVel(PlayerSim s, MovementState m) {
+        s.vx = m.mountVelX;
+        s.vy = m.mountVelY;
+        s.vz = m.mountVelZ;
+    }
+
+    /** 伺服器送出玩家坐的坐騎的速度：客戶端回應之後的 PING 時套用（呼叫端負責緊接著送出 PING） */
+    void onMountVelocity(PlayerData d, double vx, double vy, double vz, long seq) {
+        MovementState m = d.movement();
+        if (m.mountVelSeq >= 0) {
+            // 前一次還沒回應：先套用（之後的會蓋過）
+            setVel(m.horseSim, m);
+        }
+        m.mountVelSeq = seq;
+        m.mountVelX = vx;
+        m.mountVelY = vy;
+        m.mountVelZ = vz;
     }
 
     /** 伺服器送出玩家坐的馬的旗標（站立 = 32）：客戶端回應之後的 PING 時套用（呼叫端負責緊接著送出 PING） */

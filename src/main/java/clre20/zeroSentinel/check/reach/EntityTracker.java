@@ -49,13 +49,13 @@ public final class EntityTracker {
         if (e == null || e.scale != 1.0) {
             return 0;
         }
-        return e.horse ? 1 : e.pig ? 2 : e.ghast ? 3 : e.camel ? 4 : 0;
+        return e.horse ? 1 : e.pig ? 2 : e.ghast ? 3 : e.camel ? 4 : e.strider ? 5 : 0;
     }
 
     /** 馬類的寬、高、移動速度、跳躍力、重力（沒有追蹤時回傳 false） */
     public boolean horseInfo(int id, double[] out) {
         TrackedEntity e = entities.get(id);
-        if (e == null || !(e.horse || e.pig || e.ghast || e.camel)) {
+        if (e == null || !(e.horse || e.pig || e.ghast || e.camel || e.strider)) {
             return false;
         }
         out[0] = e.width;
@@ -92,7 +92,7 @@ public final class EntityTracker {
     /** 坐騎的屬性變更（0 = 移動速度、1 = 跳躍力、2 = 重力、3 = 飛行速度、4 = 台階高度） */
     public void horseAttribute(int id, int which, double value) {
         TrackedEntity e = entities.get(id);
-        if (e == null || !(e.horse || e.pig || e.ghast || e.camel) || value != value) {
+        if (e == null || !(e.horse || e.pig || e.ghast || e.camel || e.strider) || value != value) {
             return;
         }
         switch (which) {
@@ -127,12 +127,17 @@ public final class EntityTracker {
         TrackedEntity e = new TrackedEntity(size[0], size[1]);
         e.boat = typeKey.endsWith("_boat") || typeKey.endsWith("_raft");
         e.pushes = !NON_PUSHERS.contains(typeKey);
+        e.pushInflate = e.boat || typeKey.endsWith("minecart") ? 0.2F : 0.0F;
         e.horse = switch (typeKey) {
             case "minecraft:horse", "minecraft:donkey", "minecraft:mule", "minecraft:skeleton_horse", "minecraft:zombie_horse" -> true;
             default -> false;
         };
         e.pig = typeKey.equals("minecraft:pig");
         e.ghast = typeKey.equals("minecraft:happy_ghast");
+        e.strider = typeKey.equals("minecraft:strider");
+        if (e.strider) {
+            e.moveSpeed = 0.175;
+        }
         e.camel = typeKey.equals("minecraft:camel");
         if (e.camel) {
             e.moveSpeed = 0.09;
@@ -357,21 +362,30 @@ public final class EntityTracker {
             "minecraft:wind_charge", "minecraft:breeze_wind_charge", "minecraft:lightning_bolt", "minecraft:ominous_item_spawner",
             "minecraft:fishing_bobber");
 
+    /** Entity.push 的 0.05F */
+    private static final double PUSH_SPEED = 0.05F;
+
+    /** 上一次 pushers() 數到的實體每 tick 每軸最多能把玩家推多快（各實體加總） */
+    public double lastPushLimit;
+
     /**
      * 可能推到這個碰撞箱的實體數量（Entity.push 只在碰撞箱重疊時發生）。
      * 客戶端看到的是插值後、比較舊的位置，所以 since 之後的每個位置（加上 since 當時的位置）都算，再放寬 slack。
      * signs 每個實體寫入兩個值：(自己 − 實體) 在 X、Z 的正負號（位置不確定時為 0），推擠方向就是這個方向。
+     * 各實體的推擠上限加總寫到 lastPushLimit。
      */
     public int pushers(double x, double y, double z, double halfWidth, double height, long since, double slack,
                        int exclude, byte[] signs, int max) {
         int n = 0;
+        lastPushLimit = 0.0;
         for (var en : entities.int2ObjectEntrySet()) {
             TrackedEntity e = en.getValue();
             if (en.getIntKey() == exclude || !e.hasPosition() || e.passenger || !e.pushes) {
                 continue;
             }
             double s = e.scale == e.scale ? Math.min(e.scale, 16.0) : 16.0;
-            double rx = halfWidth + e.width * s / 2.0 + slack;
+            double hs = halfWidth + e.width * s / 2.0 + e.pushInflate;
+            double rx = hs + slack;
             boolean overlap = false;
             int sx = 0, sz = 0;
             boolean first = true;
@@ -404,6 +418,8 @@ public final class EntityTracker {
                 }
             }
             if (overlap) {
+                // Entity.push：中心距離較大那一軸 dd（重疊時 < hs）推 0.05 × dd / √dd = 0.05 × √dd，dd ≥ 1 時最多 0.05
+                lastPushLimit += PUSH_SPEED * Math.sqrt(Math.min(1.0, hs));
                 if (signs != null && 2 * n + 1 < signs.length) {
                     signs[2 * n] = (byte) sx;
                     signs[2 * n + 1] = (byte) sz;

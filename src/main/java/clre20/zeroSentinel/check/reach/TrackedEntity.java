@@ -20,10 +20,14 @@ final class TrackedEntity {
     int vehicle;
     /** 船或竹筏 */
     boolean boat;
+    /** 推擠時碰撞箱向外擴大多少（船、礦車找要推的實體時各擴大 0.2） */
+    float pushInflate;
     /** 馬類（馬、驢、騾、骷髏馬、殭屍馬）：玩家控制時模擬 */
     boolean horse;
     /** 豬（胡蘿蔔釣竿控制） */
     boolean pig;
+    /** 熾足獸（扭曲蕈釣竿控制） */
+    boolean strider;
     /** 快樂惡魂（成年） */
     boolean ghast;
     /** 駱駝：台階高度屬性、最後一次姿勢變更（負數 = 坐下）與收到的時間 */

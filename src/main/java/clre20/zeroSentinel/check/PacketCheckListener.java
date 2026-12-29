@@ -173,6 +173,19 @@ public final class PacketCheckListener {
                     }
                     if (w.hasRotationChanged() && PacketRule.invalidRotation(loc.getYaw(), loc.getPitch())) {
                         flag(event, d, PacketRule.INVALID_ROTATION, String.format("%.1f", loc.getPitch()));
+                    } else if (w.hasRotationChanged()) {
+                        // 視角規則只檢查原生送 tick end 的 Java 客戶端（1.21.2+），騎乘中每 tick 都會送視角，不判定
+                        boolean riding = d.entities().riding();
+                        long now = System.nanoTime();
+                        if (riding) {
+                            d.packets().exemptRotation(now + 1_000_000_000L);
+                        }
+                        boolean exempt = riding || d.bedrock() || d.protocol() > 0 && d.protocol() < TICK_END_PROTOCOL
+                                || now < d.exemptUntilNanos();
+                        PacketRule r = d.packets().onRotation(loc.getYaw(), loc.getPitch(), now, exempt);
+                        if (r != null) {
+                            flag(event, d, r, String.format("%.3f / %.3f", loc.getYaw(), loc.getPitch()));
+                        }
                     }
                 }
                 case HELD_ITEM_CHANGE -> {
@@ -578,6 +591,16 @@ public final class PacketCheckListener {
 
     private void handleSend0(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
+        if (type == PacketType.Play.Server.PLAYER_ROTATION || type == PacketType.Play.Server.FACE_PLAYER) {
+            // 伺服器直接設定玩家視角：延遲時間內的視角封包不判定
+            PlayerData rd = data(event.getUser());
+            if (rd != null) {
+                long ping = rd.transaction().pingMs();
+                long lag = Math.min(3000L, (ping < 0 ? 500L : ping) + 500L);
+                rd.packets().exemptRotation(System.nanoTime() + lag * 1_000_000L);
+            }
+            return;
+        }
         var c = plugin.getConfigManager();
         boolean entity = ENTITY_PACKETS.contains(type) && c.isReachEnabled();
         boolean world = WORLD_PACKETS.contains(type) && c.isWorldEnabled() && clre20.zeroSentinel.world.BlockShapes.loaded();
@@ -684,8 +707,15 @@ public final class PacketCheckListener {
             case ENTITY_VELOCITY -> {
                 var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity(event);
                 if (w.getEntityId() != d.entityId() && w.getEntityId() == d.entities().ridingId()) {
-                    // 坐騎被推動：下一個 tick 重新同步
-                    movementCheck.onVehicleMoveSent(d);
+                    if (d.entities().mountType(w.getEntityId()) != 0) {
+                        // 模擬的坐騎（馬類、豬、快樂惡魂、駱駝、熾足獸）：客戶端收到就直接設定速度（lerpMotion），等 PING 確認才套用
+                        var v = w.getVelocity();
+                        movementCheck.onMountVelocity(d, v.getX(), v.getY(), v.getZ(), d.transaction().peekNextSeq());
+                        event.getTasksAfterSend().add(() -> transactions.send(d));
+                    } else {
+                        // 船：下一個 tick 重新同步
+                        movementCheck.onVehicleMoveSent(d);
+                    }
                 }
                 if (w.getEntityId() == d.entityId()) {
                     var v = w.getVelocity();
@@ -799,7 +829,8 @@ public final class PacketCheckListener {
                         }
                     }
                     // 玩家坐的豬：加速時間（index 18）
-                    if (w.getEntityId() == d.entities().ridingId() && d.entities().mountType(w.getEntityId()) == 2) {
+                    if (w.getEntityId() == d.entities().ridingId()
+                            && (d.entities().mountType(w.getEntityId()) == 2 || d.entities().mountType(w.getEntityId()) == 5)) {
                         for (var e : w.getEntityMetadata()) {
                             if (e.getIndex() == 18 && e.getValue() instanceof Integer total) {
                                 movementCheck.onMountBoost(d, total, d.transaction().peekNextSeq());
@@ -1013,7 +1044,7 @@ public final class PacketCheckListener {
                             default -> -1;
                         };
                         if (which >= 0) {
-                            tracker.horseAttribute(w.getEntityId(), which, MovementCheck.attributeValue(prop, false));
+                            tracker.horseAttribute(w.getEntityId(), which, MovementCheck.attributeValue(prop, "minecraft:suffocating"));
                         }
                     }
                 }

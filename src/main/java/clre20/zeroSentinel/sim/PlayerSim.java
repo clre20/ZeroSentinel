@@ -76,7 +76,7 @@ public final class PlayerSim {
     // ---------- 坐騎（馬類：馬、驢、騾、骷髏馬、殭屍馬） ----------
     /** 這個模擬代表玩家控制的馬類（不是玩家本身）：碰撞箱用坐騎的大小，移動照 AbstractHorse / LivingEntity.travelRidden */
     public boolean mount;
-    /** 坐騎種類：1 = 馬類、2 = 豬（胡蘿蔔釣竿）、3 = 快樂惡魂（挽具）、4 = 駱駝 */
+    /** 坐騎種類：1 = 馬類、2 = 豬（胡蘿蔔釣竿）、3 = 快樂惡魂（挽具）、4 = 駱駝、5 = 熾足獸（扭曲蕈釣竿） */
     public int mountType = 1;
     /** 快樂惡魂：飛行速度屬性、自己的朝向（每個 tick 往玩家視角轉 8%） */
     public double flyingSpeed = 0.05;
@@ -87,6 +87,8 @@ public final class PlayerSim {
     public boolean allowStandSliding;
     /** 駱駝：衝刺冷卻（tick；0 才能衝刺、疾跑才有加速） */
     public int dashCooldown;
+    /** 熾足獸：受凍（不在岩漿裡或上面），速度屬性 −34%、騎乘速度 × 0.35（否則 × 0.55） */
+    public boolean suffocating;
     /** 豬的加速（ItemBasedSteering）：加速中、已經過的 tick、總長度（伺服器同步） */
     public boolean boosting;
     public int boostTime, boostTotal;
@@ -176,6 +178,7 @@ public final class PlayerSim {
         flyingSpeed = o.flyingSpeed;
         mountYaw = o.mountYaw;
         dashCooldown = o.dashCooldown;
+        suffocating = o.suffocating;
         standing = o.standing;
         standCounter = o.standCounter;
         allowStandSliding = o.allowStandSliding;
@@ -476,6 +479,16 @@ public final class PlayerSim {
         tickStartX = x;
         tickStartY = y;
         tickStartZ = z;
+        if (mountType == 5) {
+            // Strider.tick：在 super.tick 之前依目前位置判定受凍（STRIDER_WARM_BLOCKS = 岩漿）
+            int inside = world.block(SimMath.floor(x), SimMath.floor(y), SimMath.floor(z));
+            int on = onPosBlock(world, 0.2F);
+            if (inside < 0 || on < 0) {
+                return exempt("unloaded");
+            }
+            boolean warm = fluidType(inside) == BlockShapes.FL_LAVA || fluidType(on) == BlockShapes.FL_LAVA || lavaHeight > 0.0;
+            suffocating = !warm;
+        }
         pose = POSE_STANDING;
         makeBox(box, x, y, z, pose);
         collider.gather(world, box[0] - 1.0, box[1] - 1.0, box[2] - 1.0, box[3] + 1.0, box[4] + 1.0, box[5] + 1.0);
@@ -493,7 +506,8 @@ public final class PlayerSim {
         if (!updateFluids(world)) {
             return false;
         }
-        if (inWater || inLava) {
+        // 熾足獸可以站在岩漿上（canStandOnFluid），在岩漿裡也照一般方式移動
+        if (inWater || inLava && mountType != 5) {
             return exempt("fluid");
         }
         if (onClimbable(world)) {
@@ -550,8 +564,8 @@ public final class PlayerSim {
         }
         // getRiddenInput
         double ix, iz;
-        if (mountType == 2) {
-            // Pig：一直往前；tickRidden 先推進加速計時，速度 = 屬性 × 0.225 × 加速倍率
+        if (mountType == 2 || mountType == 5) {
+            // Pig / Strider：一直往前；tickRidden 先推進加速計時
             ix = 0.0;
             iz = 1.0;
             if (boosting && boostTime++ > boostTotal) {
@@ -613,7 +627,11 @@ public final class PlayerSim {
             mountJumpPending = 0.0F;
         }
         // travelInAir（getRiddenSpeed = 移動速度屬性；空中 = 速度 × 0.1）
-        float speed = mountType == 4
+        float boostFactor = boosting ? 1.0F + 1.15F * SimMath.sin((float) boostTime / boostTotal * (float) Math.PI) : 1.0F;
+        float speed = mountType == 5
+                // Strider.getRiddenSpeed：速度屬性（受凍時 −34%）× (受凍 0.35 / 0.55) × 加速倍率
+                ? (float) (movementSpeed * (suffocating ? 1.0 + (double) -0.34F : 1.0) * (suffocating ? 0.35F : 0.55F) * boostFactor)
+                : mountType == 4
                 ? (float) movementSpeed + (in.sprinting && dashCooldown == 0 ? 0.1F : 0.0F)
                 : mountType == 2
                 ? (float) (movementSpeed * 0.225 * (boosting ? 1.0F + 1.15F * SimMath.sin((float) boostTime / boostTotal * (float) Math.PI) : 1.0F))
@@ -659,6 +677,21 @@ public final class PlayerSim {
             return false;
         }
         wasInPowderSnow = inPowderSnow;
+        // Strider.floatStrider：在岩漿裡時，站在岩漿面上就算在地面，否則往上浮
+        if (mountType == 5 && inLava) {
+            int bx = SimMath.floor(x), by = SimMath.floor(y), bz = SimMath.floor(z);
+            int above = world.block(bx, by + 1, bz);
+            if (above < 0) {
+                return exempt("unloaded");
+            }
+            if (y > by + 0.5 - 1.0E-5F && fluidType(above) != BlockShapes.FL_LAVA) {
+                onGround = true;
+            } else {
+                vx = vx * 0.5;
+                vy = vy * 0.5 + 0.05;
+                vz = vz * 0.5;
+            }
+        }
         // Camel.tick：移動之後冷卻 -1
         if (mountType == 4 && dashCooldown > 0) {
             dashCooldown--;
@@ -1090,7 +1123,18 @@ public final class PlayerSim {
         if (count == 0 || ax * ax + ay * ay + az * az < 1.0E-5F) {
             return;
         }
-        double ix = ax * (1.0 / count), iy = ay * (1.0 / count), iz = az * (1.0 / count);
+        double ix, iy, iz;
+        if (mount) {
+            // 非玩家：方向正規化（同 BoatSim）
+            double len = Math.sqrt(ax * ax + ay * ay + az * az);
+            ix = ax / len;
+            iy = ay / len;
+            iz = az / len;
+        } else {
+            ix = ax * (1.0 / count);
+            iy = ay * (1.0 / count);
+            iz = az * (1.0 / count);
+        }
         ix *= scale;
         iy *= scale;
         iz *= scale;

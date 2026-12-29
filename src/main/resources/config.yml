@@ -188,6 +188,8 @@ checks:
       self-interact: warn
       # 正式服曾有 1 次原因不明的觸發，先只通知
       duplicate-sprint: alert
+      # 1.18.0 新增，觀察期只通知
+      duplicate-rotation: alert
     # kick 規則
     crash:
       # 幾次踢出（會依信用點數調整）
