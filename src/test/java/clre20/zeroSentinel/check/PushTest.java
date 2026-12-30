@@ -37,6 +37,16 @@ class PushTest {
     }
 
     @Test
+    void variableSizeMobsArePushersButNotReachTargets() {
+        EntityTracker t = new EntityTracker();
+        long now = System.nanoTime();
+        t.spawn(5, "minecraft:phantom", 0.5, 64.5, 0.5, now);
+        byte[] signs = new byte[16];
+        assertEquals(1, t.pushers(1.2, 64, 0.5, 0.3, 1.8, now - 1_000_000_000L, 0.2, Integer.MIN_VALUE, signs, 8), "幻翼會推人");
+        assertTrue(Double.isNaN(t.distance(5, now, 1.2, 64.4, 65.6, 0.5, 0.0)), "尺寸會變，不檢查 Reach");
+    }
+
+    @Test
     void directionMustPointAwayFromAllPushersOnOneSide() {
         MovementEngine.PUSH_DIRECTION_CHECK = true;
         byte[] signs = new byte[16];

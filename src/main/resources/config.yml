@@ -289,6 +289,18 @@ movement:
     # 緩衝上限（格）；例如每 tick 偏差 0.08 約 14 tick 會通知
     buffer-limit: 1.0
     alert-interval-seconds: 10
+    # 回拉（2f，1.22.0 新增，預設關閉）：緩衝超過 buffer 時把玩家傳送回最後一個完全吻合的位置。
+    # 只拉回，不扣信用、不警告；通知照上面的 buffer-limit。建議先觀察通知一段時間、確認沒有誤判再開啟
+    setback:
+      enabled: false
+      # 緩衝超過多少就回拉（格；比 buffer-limit 小，會在通知前先拉回）
+      buffer: 0.5
+      # 兩次回拉之間至少間隔（毫秒）
+      cooldown-ms: 500
+      # 最後吻合的位置超過幾秒就不回拉（只通知）
+      max-age-seconds: 10
+      # 最後吻合的位置離目前位置超過幾格就不回拉（只通知）
+      max-distance: 16.0
 
 perf:
   enabled: true

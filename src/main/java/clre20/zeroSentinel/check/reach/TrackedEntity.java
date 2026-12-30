@@ -20,6 +20,10 @@ final class TrackedEntity {
     int vehicle;
     /** 船或竹筏 */
     boolean boat;
+    /** 只用來算推擠（尺寸會變），不檢查 Reach */
+    boolean noReach;
+    /** 實體種類（除錯用；共用字串常數） */
+    String type;
     /** 推擠時碰撞箱向外擴大多少（船、礦車找要推的實體時各擴大 0.2） */
     float pushInflate;
     /** 馬類（馬、驢、騾、骷髏馬、殭屍馬）：玩家控制時模擬 */

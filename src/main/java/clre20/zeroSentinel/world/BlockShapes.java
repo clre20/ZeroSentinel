@@ -57,6 +57,12 @@ public final class BlockShapes {
     public static final int FLAG_LADDER = 65536;
     /** 水方塊本身（不含含水方塊） */
     public static final int FLAG_WATER_BLOCK = 131072;
+    /** 26.1 起才有的方塊（硫磺、朱砂、白楊木…）：1.21.x 客戶端看到的是 ViaBackwards 換成的其他方塊 */
+    public static final int FLAG_NEW_IN_26 = 262144;
+    /** 1.21.9 起才有的方塊（層架、銅箱、銅魔像雕像、銅火把 / 鎖鏈 / 欄杆 / 燈籠、氧化避雷針…） */
+    public static final int FLAG_NEW_IN_1219 = 524288;
+    /** 1.21.6 起才有的方塊（乾燥惡魂） */
+    public static final int FLAG_NEW_IN_1216 = 1048576;
 
     private static volatile double[][] shapes = new double[0][];
     private static volatile int[] flags = new int[0];
@@ -217,6 +223,15 @@ public final class BlockShapes {
                     flag |= FLAG_DYNAMIC;
                     dynamic++;
                 }
+                if (isNewIn26(name)) {
+                    flag |= FLAG_NEW_IN_26;
+                }
+                if (isNewIn1219(name)) {
+                    flag |= FLAG_NEW_IN_1219;
+                }
+                if (name.contains("dried_ghast")) {
+                    flag |= FLAG_NEW_IN_1216;
+                }
                 if ((Boolean) isTag.invoke(state, tagClimbable)) {
                     flag |= FLAG_CLIMBABLE;
                 }
@@ -354,6 +369,21 @@ public final class BlockShapes {
     public static int fluid(int stateId) {
         int[] f = fluid;
         return stateId >= 0 && stateId < f.length ? f[stateId] : 0;
+    }
+
+    /** 26.1～26.3 新增、1.21.11 沒有的方塊（比對兩版 Blocks 得出） */
+    static boolean isNewIn26(String name) {
+        return name.contains("sulfur") || name.contains("cinnabar") || name.contains("poplar")
+                || name.contains("golden_dandelion") || name.contains("red_shrub") || name.contains("shelf_mushroom")
+                || name.contains("straw_bed");
+    }
+
+    /** 1.21.9～1.21.11 新增、1.21.8 沒有的方塊（比對兩版 Blocks 得出；銅的變體用名稱判斷） */
+    static boolean isNewIn1219(String name) {
+        return name.contains("_shelf") || name.contains("copper_chest") || name.contains("copper_golem_statue")
+                || name.contains("copper_torch") || name.contains("copper_wall_torch") || name.contains("copper_bars")
+                || name.contains("copper_chain") || name.contains("copper_lantern")
+                || name.contains("_lightning_rod") && !name.contains("{minecraft:lightning_rod}");
     }
 
     public static boolean loaded() {

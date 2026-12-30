@@ -117,6 +117,11 @@ public final class EntityTracker {
             return;
         }
         float[] size = EntitySizes.of(typeKey);
+        boolean noReach = false;
+        if (size == null) {
+            size = EntitySizes.pushOnly(typeKey);
+            noReach = true;
+        }
         if (size == null) {
             entities.remove(id);
             return;
@@ -127,6 +132,8 @@ public final class EntityTracker {
         TrackedEntity e = new TrackedEntity(size[0], size[1]);
         e.boat = typeKey.endsWith("_boat") || typeKey.endsWith("_raft");
         e.pushes = !NON_PUSHERS.contains(typeKey);
+        e.noReach = noReach;
+        e.type = typeKey.intern();
         e.pushInflate = e.boat || typeKey.endsWith("minecart") ? 0.2F : 0.0F;
         e.horse = switch (typeKey) {
             case "minecraft:horse", "minecraft:donkey", "minecraft:mule", "minecraft:skeleton_horse", "minecraft:zombie_horse" -> true;
@@ -250,7 +257,7 @@ public final class EntityTracker {
      */
     public double distance(int id, long floorNanos, double eyeX, double eyeY0, double eyeY1, double eyeZ, double expand) {
         TrackedEntity e = entities.get(id);
-        if (e == null || e.passenger || Double.isNaN(e.scale) || !e.hasPosition()) {
+        if (e == null || e.passenger || e.noReach || Double.isNaN(e.scale) || !e.hasPosition()) {
             return Double.NaN;
         }
         double hw = e.width * e.scale / 2.0 + expand;
@@ -298,7 +305,7 @@ public final class EntityTracker {
      */
     public int boxes(int id, long floorNanos, double expand, double[] out) {
         TrackedEntity e = entities.get(id);
-        if (e == null || e.passenger || Double.isNaN(e.scale) || !e.hasPosition()) {
+        if (e == null || e.passenger || e.noReach || Double.isNaN(e.scale) || !e.hasPosition()) {
             return -1;
         }
         double hw = e.width * e.scale / 2.0 + expand;
@@ -430,6 +437,33 @@ public final class EntityTracker {
             }
         }
         return n;
+    }
+
+    /** 除錯：最近的實體（種類、最新位置與水平距離） */
+    public String nearestInfo(double x, double y, double z, int exclude) {
+        TrackedEntity best = null;
+        double bd = Double.MAX_VALUE;
+        int bid = 0;
+        for (var en : entities.int2ObjectEntrySet()) {
+            TrackedEntity e = en.getValue();
+            if (en.getIntKey() == exclude || !e.hasPosition()) {
+                continue;
+            }
+            int idx = e.index(0);
+            double dx = e.x(idx) - x, dz = e.z(idx) - z;
+            double dd = dx * dx + dz * dz;
+            if (dd < bd) {
+                bd = dd;
+                best = e;
+                bid = en.getIntKey();
+            }
+        }
+        if (best == null) {
+            return "最近實體 無";
+        }
+        int idx = best.index(0);
+        return String.format("最近實體 #%d %s (%.3f,%.3f,%.3f) 距離 %.3f 推人 %s 乘客 %s", bid, best.type, best.x(idx), best.y(idx), best.z(idx),
+                Math.sqrt(bd), best.pushes, best.passenger);
     }
 
     /** 範圍內的其他實體數量（最多數到 max） */

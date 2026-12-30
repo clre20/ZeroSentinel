@@ -19,6 +19,9 @@ public final class MovementEngine {
     /** 每個實體每 tick 每軸最多推動的速度（Entity.push：每軸 0.05，玩家自己與對方各推一次，共 0.1；留 20% 餘裕） */
     static final double PUSH_PER_AXIS = 0.12;
 
+    /** 偏差小於這個值的位置可以當回拉目的地 */
+    static final double GOOD_OFFSET = 1.0E-3;
+
     /**
      * 水平差距 (dx, dz) 能不能是 n 個實體推出來的：每軸不超過 0.12 × n（原版 0.1，留 20% 餘裕）；
      * （可選）所有實體都在同一側時（signs 的正負號一致且都確定），推擠方向一定朝另一側。
@@ -232,6 +235,14 @@ public final class MovementEngine {
         }
         m.record(bestOffset);
         m.judged = bestOffset;
+        if (bestOffset < GOOD_OFFSET && m.hasPos) {
+            // 回拉的目的地：最後一個吻合的位置（偏差小於 0.001，跟判定的 min-offset 預設值相同）
+            m.goodX = s.x;
+            m.goodY = s.y;
+            m.goodZ = s.z;
+            m.goodNanos = System.nanoTime();
+            m.goodValid = true;
+        }
         if (bestOffset > MATCH) {
             if (bestOffset >= 1.0E-3) {
                 m.lastBig = String.format("%.6f 預測(%.4f,%.4f,%.4f) 回報(%.4f,%.4f,%.4f) 速度(%.4f,%.4f,%.4f) 地面 %s/%s 按鍵 %s%s%s%s%s%s 疾跑 %s",
@@ -268,6 +279,8 @@ public final class MovementEngine {
         s.vz = (rel & 128) != 0 ? s.vz + m.tpDZ : m.tpDZ;
         m.resyncTicks = 0;
         m.convergedTicks = 0;
+        // 傳送後舊的吻合位置不能再當回拉目的地
+        m.goodValid = false;
         return true;
     }
 

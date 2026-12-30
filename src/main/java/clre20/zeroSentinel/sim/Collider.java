@@ -140,7 +140,8 @@ public final class Collider {
                         continue;
                     }
                     if ((f & (BlockShapes.FLAG_DYNAMIC | BlockShapes.FLAG_SPECIAL)) != 0
-                            && (f & (BlockShapes.FLAG_SCAFFOLDING | BlockShapes.FLAG_POWDER_SNOW)) == 0) {
+                            && (f & (BlockShapes.FLAG_SCAFFOLDING | BlockShapes.FLAG_POWDER_SNOW)) == 0
+                            || owner != null && owner.v121 && owner.newBlock(f)) {
                         status |= SPECIAL;
                     }
                     ensure(boxCount + shape.length / 6);

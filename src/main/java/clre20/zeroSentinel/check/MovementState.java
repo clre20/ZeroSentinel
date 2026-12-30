@@ -174,6 +174,14 @@ public final class MovementState {
     /** 推擠玩家 / 坐騎的實體方向（每個實體 X、Z 兩個正負號，見 EntityTracker.pushers） */
     /** 除錯：這個 tick 的推擠計算結果 */
     String pushDebug;
+    /** 最後一個完全吻合的 tick 的位置（回拉的目的地；傳送後失效） */
+    double goodX, goodY, goodZ;
+    long goodNanos;
+    boolean goodValid;
+    /** 上一次回拉的時間 */
+    long setbackNanos = Long.MIN_VALUE / 2;
+    /** 回拉次數（統計） */
+    int setbacks;
     /** 開啟移動除錯時才產生 pushDebug（避免每個 tick 建立字串） */
     boolean pushDebugOn;
     /** 前一個 tick 不能確定的推擠可能留下的速度（每軸） */

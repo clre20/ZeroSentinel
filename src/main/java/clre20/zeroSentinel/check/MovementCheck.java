@@ -15,8 +15,11 @@ import com.github.retrooper.packetevents.protocol.packettype.PacketType;
  */
 final class MovementCheck {
 
-    /** 26.1（協議 775）起才模擬 */
-    private static final int MIN_PROTOCOL = 775;
+    /** 1.21.5（協議 770，經 ViaBackwards）起才模擬；1.21.x 用 PlayerSim.v121 */
+    static final int PROTOCOL_1_21_11 = 774;
+    /** 1.21.5（協議 770）～1.21.10 也用 1.21.11 的物理（差異見 PlayerSim.protocol121） */
+    static final int PROTOCOL_1_21_5 = 770;
+    private static final int MIN_PROTOCOL = PROTOCOL_1_21_5;
     /** 偏差小於這個值算吻合（位置直接對齊客戶端） */
     private static final double MATCH = 1.0E-5;
     private static final int RESYNC_MAX = 60;
@@ -230,7 +233,7 @@ final class MovementCheck {
         }
         judge(d, m, now);
         if (off >= 1.0E-3 && plugin.getConfigManager().isMovementDebug() && d.movementDebugAllowed(System.nanoTime())) {
-            plugin.getLogger().info("[移動除錯] " + d.name() + " " + m.lastBig);
+            plugin.getLogger().info("[移動除錯] " + d.name() + " " + m.lastBig + " " + tracker.nearestInfo(s.x, s.y, s.z, Integer.MIN_VALUE));
             if (off >= 0.05) {
                 // 除錯：偏差大時自動錄製（含之前 10 秒與世界快照），供離線重跑
                 java.util.UUID uuid = d.uuid();
@@ -258,6 +261,9 @@ final class MovementCheck {
         if (off > m.bufferMax) {
             m.bufferMax = off;
         }
+        if (c.isMovementSetbackEnabled() && m.buffer >= c.getMovementSetbackBuffer()) {
+            setback(d, m, now);
+        }
         if (m.buffer < c.getMovementBufferLimit()) {
             return;
         }
@@ -273,6 +279,46 @@ final class MovementCheck {
             clre20.zeroSentinel.util.Sync.run(plugin, () -> plugin.getPunishmentManager().combatAlert("Movement", "alerts.movement", uuid, name,
                     "count", String.valueOf(ticks), "offset", String.format("%.3f", max)));
         }
+    }
+
+    /**
+     * 2f 回拉（預設關閉）：緩衝超過 setback.buffer 時，把玩家傳送回最後一個完全吻合的位置。
+     * 傳送會讓模擬等客戶端確認後重新同步，不會因為回拉本身造成連鎖誤判；冷卻時間內不重複回拉。
+     * 吻合位置太舊（max-age-seconds）或離目前位置太遠（max-distance）時只通知、不回拉。
+     */
+    private void setback(PlayerData d, MovementState m, long now) {
+        var c = plugin.getConfigManager();
+        long nanos = System.nanoTime();
+        if (!m.goodValid || nanos - m.setbackNanos < c.getMovementSetbackCooldownMs() * 1_000_000L
+                || nanos - m.goodNanos > c.getMovementSetbackMaxAgeSeconds() * 1_000_000_000L) {
+            return;
+        }
+        double gx = m.goodX, gy = m.goodY, gz = m.goodZ;
+        double dx = gx - m.rx, dy = gy - m.ry, dz = gz - m.rz;
+        double maxDist = c.getMovementSetbackMaxDistance();
+        if (dx * dx + dy * dy + dz * dz > maxDist * maxDist) {
+            return;
+        }
+        m.setbackNanos = nanos;
+        m.setbacks++;
+        java.util.UUID uuid = d.uuid();
+        boolean debug = c.isMovementDebug();
+        String name = d.name();
+        clre20.zeroSentinel.util.Sync.run(plugin, () -> {
+            org.bukkit.entity.Player p = plugin.getServer().getPlayer(uuid);
+            if (p == null || !p.isOnline() || p.isDead() || p.isInsideVehicle()) {
+                return;
+            }
+            org.bukkit.Location cur = p.getLocation();
+            org.bukkit.Location to = new org.bukkit.Location(cur.getWorld(), gx, gy, gz, cur.getYaw(), cur.getPitch());
+            if (cur.distanceSquared(to) > maxDist * maxDist) {
+                return;
+            }
+            p.teleport(to, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+            if (debug) {
+                plugin.getLogger().info(String.format("[移動除錯] %s 回拉到 (%.3f, %.3f, %.3f)", name, gx, gy, gz));
+            }
+        });
     }
 
     /**
@@ -699,6 +745,10 @@ final class MovementCheck {
             default -> s.movementEfficiency;
         };
         if (old == v) {
+            return false;
+        }
+        if (s.v121 && (which == 5 || which == 6 || which == 10)) {
+            // 摩擦、空氣阻力、反彈係數是 26.1 新增的屬性，1.21.x 客戶端沒有（ViaBackwards 不會送）
             return false;
         }
         switch (which) {

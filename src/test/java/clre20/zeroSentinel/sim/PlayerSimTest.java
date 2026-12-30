@@ -57,6 +57,23 @@ class PlayerSimTest {
     }
 
     @Test
+    void v121GroundAccelerationMatchesOnNormalBlocks() {
+        // 1.21.11：地面加速一律 speed × 0.21600002 / 摩擦³；26.3 在摩擦 ≤ 0.6 時直接用 speed。
+        // 0.6F³ 在 float 剛好是 0.21600002F，所以一般方塊兩版結果完全相同（原版沒有摩擦 < 0.6 的方塊）
+        PlayerSim a = standing(), b = standing();
+        b.v121 = true;
+        PlayerSim.Input in = new PlayerSim.Input();
+        in.forward = true;
+        BlockSource w = flat(null);
+        for (int t = 0; t < 5; t++) {
+            assertTrue(a.tick(w, in));
+            assertTrue(b.tick(w, in));
+        }
+        assertEquals(0.21600002F, 0.6F * 0.6F * 0.6F);
+        assertEquals(a.z, b.z, 0.0);
+    }
+
+    @Test
     void sprintJumpAndLand() {
         PlayerSim s = standing();
         PlayerSim.Input in = new PlayerSim.Input();

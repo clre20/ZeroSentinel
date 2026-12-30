@@ -76,6 +76,24 @@ public final class PlayerSim {
     // ---------- 坐騎（馬類：馬、驢、騾、骷髏馬、殭屍馬） ----------
     /** 這個模擬代表玩家控制的馬類（不是玩家本身）：碰撞箱用坐騎的大小，移動照 AbstractHorse / LivingEntity.travelRidden */
     public boolean mount;
+    /**
+     * 1.21.5～1.21.11 客戶端（經 ViaBackwards）：照 1.21.11 的物理。
+     * 跟 26.3 的差異：地面加速一律乘 0.216 / 摩擦³、撞擊後反彈（史萊姆 / 床各自處理）、
+     * 液體高度從碰撞箱縮小 0.001 後的底部算起、很小的水流也會推、眼睛是否在水裡的判斷。
+     */
+    public boolean v121;
+    /**
+     * 1.21.x 客戶端的協議版本（v121 時才有意義）：773 = 1.21.9 / 1.21.10，772 = 1.21.7 / 1.21.8，771 = 1.21.6，770 = 1.21.5。
+     * 772 以前：位移不到 1 格時只檢查終點碰撞箱裡的方塊（沒有「掃過但不精確」），沿移動軸分段的順序依實際位移決定。
+     */
+    public int protocol121 = 774;
+
+    /** 這個客戶端版本沒有的方塊（ViaBackwards 會換成別的方塊給客戶端） */
+    boolean newBlock(int flags) {
+        return (flags & clre20.zeroSentinel.world.BlockShapes.FLAG_NEW_IN_26) != 0
+                || protocol121 < 773 && (flags & clre20.zeroSentinel.world.BlockShapes.FLAG_NEW_IN_1219) != 0
+                || protocol121 < 771 && (flags & clre20.zeroSentinel.world.BlockShapes.FLAG_NEW_IN_1216) != 0;
+    }
     /** 坐騎種類：1 = 馬類、2 = 豬（胡蘿蔔釣竿）、3 = 快樂惡魂（挽具）、4 = 駱駝、5 = 熾足獸（扭曲蕈釣竿） */
     public int mountType = 1;
     /** 快樂惡魂：飛行速度屬性、自己的朝向（每個 tick 往玩家視角轉 8%） */
@@ -158,6 +176,8 @@ public final class PlayerSim {
         stuckZ = o.stuckZ;
         weaving = o.weaving;
         bounciness = o.bounciness;
+        v121 = o.v121;
+        protocol121 = o.protocol121;
         movementSpeed = o.movementSpeed;
         jumpStrength = o.jumpStrength;
         gravity = o.gravity;
@@ -394,7 +414,7 @@ public final class PlayerSim {
         }
         float blockFriction = onGround ? SimMath.clamp(1.0F - (1.0F - BlockShapes.friction(belowId)) * frictionModifier, 0.0F, 1.0F) : 1.0F;
         float moveSpeed = onGround
-                ? (blockFriction > 0.6 ? speed * (0.21600002F / (blockFriction * blockFriction * blockFriction)) : speed)
+                ? (blockFriction > 0.6 || v121 ? speed * (0.21600002F / (blockFriction * blockFriction * blockFriction)) : speed)
                 : (in.sprinting ? 0.025999999F : 0.02F);
         // moveRelative
         double ix = mx, iz = mz;
@@ -642,7 +662,7 @@ public final class PlayerSim {
         }
         float blockFriction = onGround ? SimMath.clamp(1.0F - (1.0F - BlockShapes.friction(belowId)) * frictionModifier, 0.0F, 1.0F) : 1.0F;
         float moveSpeed = onGround
-                ? (blockFriction > 0.6 ? speed * (0.21600002F / (blockFriction * blockFriction * blockFriction)) : speed)
+                ? (blockFriction > 0.6 || v121 ? speed * (0.21600002F / (blockFriction * blockFriction * blockFriction)) : speed)
                 : speed * 0.1F;
         moveRelative(ix, iz, moveSpeed, in.yaw);
         Input noShift = MOUNT_INPUT;
@@ -1019,12 +1039,18 @@ public final class PlayerSim {
      * 範圍內有未載入的方塊時回傳 false。
      */
     private boolean updateFluids(BlockSource world) {
+        return updateFluids(world, false);
+    }
+
+    /** waterOnly：1.21.11 LivingEntity.checkFallDamage 的 updateInWaterStateAndDoWaterCurrentPushing（只更新水、只推水流，岩漿與眼睛狀態不變） */
+    private boolean updateFluids(BlockSource world, boolean waterOnly) {
         makeBox(box, x, y, z, pose);
         double minX = box[0] + 0.001, minY = box[1] + 0.001, minZ = box[2] + 0.001;
         double maxX = box[3] - 0.001, maxY = box[4] - 0.001, maxZ = box[5] - 0.001;
         int x0 = SimMath.floor(minX), y0 = SimMath.floor(minY), z0 = SimMath.floor(minZ);
         int x1 = (int) Math.ceil(maxX) - 1, y1 = (int) Math.ceil(maxY) - 1, z1 = (int) Math.ceil(maxZ) - 1;
-        double entityY = box[1];
+        // 1.21.11 Entity.updateFluidHeightAndDoFluidPushing：高度從縮小 0.001 後的底部算
+        double entityY = v121 ? minY : box[1];
         int eyeBlockX = SimMath.floor(x), eyeBlockZ = SimMath.floor(z);
         double eyeY = y + eyeHeight(pose);
         double wHeight = 0.0, lHeight = 0.0;
@@ -1104,10 +1130,16 @@ public final class PlayerSim {
             }
         }
         waterHeight = wHeight;
-        lavaHeight = lHeight;
         inWater = wHeight > 0.0;
+        if (waterOnly) {
+            if (inWater) {
+                applyCurrent(wcx, wcy, wcz, wcn, 0.014);
+            }
+            return true;
+        }
+        lavaHeight = lHeight;
         inLava = lHeight > 0.0;
-        eyeInWater = eyeWater;
+        eyeInWater = v121 ? eyeInWater121(world) : eyeWater;
         if (inWater) {
             applyCurrent(wcx, wcy, wcz, wcn, 0.014);
         }
@@ -1119,8 +1151,20 @@ public final class PlayerSim {
 
     private final double[] flowOut = new double[3];
 
+    /** 1.21.11 Entity.updateFluidOnEyes：眼睛所在方塊的液體高度 > 眼睛高度 */
+    private boolean eyeInWater121(BlockSource world) {
+        double eyeY = y + eyeHeight(pose);
+        int bx = SimMath.floor(x), by = SimMath.floor(eyeY), bz = SimMath.floor(z);
+        int id = world.block(bx, by, bz);
+        if (id < 0 || fluidType(id) != BlockShapes.FL_WATER) {
+            return false;
+        }
+        return by + fluidHeightAt(world, id, bx, by, bz) > eyeY;
+    }
+
     private void applyCurrent(double ax, double ay, double az, int count, double scale) {
-        if (count == 0 || ax * ax + ay * ay + az * az < 1.0E-5F) {
+        // 26.3：累加的水流長度平方 < 1e-5 不推；1.21.11：只要不是 0 就推
+        if (count == 0 || (v121 ? ax == 0.0 && ay == 0.0 && az == 0.0 : ax * ax + ay * ay + az * az < 1.0E-5F)) {
             return;
         }
         double ix, iy, iz;
@@ -1407,8 +1451,8 @@ public final class PlayerSim {
         visitedCount = 0;
         if (movedThisTick && moveRX * moveRX + moveRY * moveRY + moveRZ * moveRZ > 0.0) {
             double px = moveFromX, py = moveFromY, pz = moveFromZ;
-            // Direction.axisStepOrder：Y 先，|x| < |z| 時 Z 先於 X
-            boolean zFirst = Math.abs(moveDX) < Math.abs(moveDZ);
+            // Direction.axisStepOrder：Y 先，|x| < |z| 時 Z 先於 X（1.21.9 起依原本想移動的量；1.21.8 以前依實際位移）
+            boolean zFirst = v121 && protocol121 < 773 ? Math.abs(moveRX) < Math.abs(moveRZ) : Math.abs(moveDX) < Math.abs(moveDZ);
             for (int k = 0; k < 3; k++) {
                 int axis = k == 0 ? 1 : (k == 1 ? (zFirst ? 2 : 0) : (zFirst ? 0 : 2));
                 double mv = axis == 0 ? moveRX : axis == 1 ? moveRY : moveRZ;
@@ -1446,8 +1490,10 @@ public final class PlayerSim {
         double lenSq = ddx * ddx + ddy * ddy + ddz * ddz;
         boolean movedFar = lenSq > 0.9999900000002526 * 0.9999900000002526;
         double minX = tMinX, minY = tMinY, minZ = tMinZ, maxX = tMaxX, maxY = tMaxY, maxZ = tMaxZ;
-        float tiny = 1.0E-5F;
-        if (!(lenSq < tiny * tiny)) {
+        // BlockGetter.forEachBlockIntersectedBetween：位移太短時只看終點的碰撞箱。
+        // 1.21.9 起門檻是 1e-5（其餘沿路掃過，掃過但終點沒碰到的方塊算「不精確」）；1.21.8 以前門檻是 0.99999
+        float tiny = v121 && protocol121 < 773 ? 0.99999F : 1.0E-5F;
+        if (!(lenSq < (double) (tiny * tiny))) {
             // 沿單一軸移動：起點與終點碰撞箱之間的範圍
             minX = Math.min(tMinX, tMinX - ddx);
             minY = Math.min(tMinY, tMinY - ddy);
@@ -1777,23 +1823,53 @@ public final class PlayerSim {
         boolean verticalCollisionBelow = verticalCollision && dy < 0.0;
         onGround = verticalCollisionBelow;
         checkSupportingBlock(world, rx, rz);
-        // LivingEntity.checkFallDamage：不在水裡時移動完重新判定液體（含水流推力）
-        if (!inWater) {
-            if (!updateFluids(world)) {
-                return false;
-            }
-            if (inWater) {
-                fallDistance = 0.0;
-            }
-        }
-        // fall distance
-        if (onGround) {
+        if (mount && mountType == 3) {
+            // HappyGhast.checkFallDamage 是空的：移動完不判定液體、不累積墜落距離
+        } else if (mount && mountType == 5 && inLava) {
+            // Strider.checkFallDamage：在岩漿裡只重設墜落距離，不呼叫 LivingEntity.checkFallDamage（移動完不再判定液體、不再推一次岩漿流）
             fallDistance = 0.0;
-        } else if (ry < 0.0) {
+        } else {
+            // LivingEntity.checkFallDamage：不在水裡時移動完重新判定液體（26.3 含岩漿流；1.21.x 只有水）
             if (!inWater) {
-                fallDistance -= ry;
+                if (!updateFluids(world, v121)) {
+                    return false;
+                }
+                if (inWater) {
+                    fallDistance = 0.0;
+                }
+            }
+            // fall distance
+            if (onGround) {
+                fallDistance = 0.0;
+            } else if (ry < 0.0) {
+                if (!inWater) {
+                    fallDistance -= ry;
+                }
             }
         }
+        if (v121) {
+            // 1.21.11 Entity.move：水平撞到就把該軸速度歸零；垂直移動被擋下時呼叫腳下方塊的 updateEntityMovementAfterFallOn
+            if (horizontalCollision) {
+                if (xCollision) {
+                    vx = 0.0;
+                }
+                if (zCollision) {
+                    vz = 0.0;
+                }
+            }
+            if (dy != ry) {
+                int effect = onPosBlock(world, 0.2F);
+                float bounce = effect > 0 ? BlockShapes.bounce(effect) : 0.0F;
+                if (bounce > 0.0F && !in.shift) {
+                    // SlimeBlock / BedBlock.bounceUp（玩家是 LivingEntity，係數 1.0）
+                    if (vy < 0.0) {
+                        vy = -vy * (double) bounce;
+                    }
+                } else {
+                    vy = 0.0;
+                }
+            }
+        } else
         // restituteMovementAfterCollisions
         if ((Math.abs(dy) > 0.0 && verticalCollision) || horizontalCollision) {
             boolean suppress = in.shift;

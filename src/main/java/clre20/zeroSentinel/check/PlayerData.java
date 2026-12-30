@@ -118,7 +118,14 @@ public final class PlayerData {
 
     public MovementState movement() {
         if (movement == null) {
-            movement = new MovementState();
+            MovementState m = new MovementState();
+                        // 1.21.5～1.21.11（協議 770～774，經 ViaBackwards）用 1.21.11 的物理，再依版本調整
+            boolean v121 = protocol >= MovementCheck.PROTOCOL_1_21_5 && protocol <= MovementCheck.PROTOCOL_1_21_11;
+            m.sim.v121 = v121;
+            m.horseSim.v121 = v121;
+            m.sim.protocol121 = protocol;
+            m.horseSim.protocol121 = protocol;
+            movement = m;
         }
         return movement;
     }

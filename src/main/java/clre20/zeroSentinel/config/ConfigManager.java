@@ -81,6 +81,11 @@ public final class ConfigManager {
     private volatile double movementDecay = 0.98;
     private volatile double movementBufferLimit = 1.0;
     private volatile int movementAlertIntervalSeconds = 10;
+    private volatile boolean movementSetbackEnabled = false;
+    private volatile double movementSetbackBuffer = 0.5;
+    private volatile int movementSetbackCooldownMs = 500;
+    private volatile int movementSetbackMaxAgeSeconds = 10;
+    private volatile double movementSetbackMaxDistance = 16.0;
 
     // Hitboxes
     private volatile boolean hitboxesEnabled = true;
@@ -237,6 +242,11 @@ public final class ConfigManager {
         movementDecay = Math.max(0.5, Math.min(0.999, cfg.getDouble("movement.check.decay", 0.98)));
         movementBufferLimit = Math.max(0.01, Math.min(100.0, cfg.getDouble("movement.check.buffer-limit", 1.0)));
         movementAlertIntervalSeconds = clamp(cfg.getInt("movement.check.alert-interval-seconds", 10), 1, 3600);
+        movementSetbackEnabled = cfg.getBoolean("movement.check.setback.enabled", false);
+        movementSetbackBuffer = Math.max(0.01, Math.min(100.0, cfg.getDouble("movement.check.setback.buffer", 0.5)));
+        movementSetbackCooldownMs = clamp(cfg.getInt("movement.check.setback.cooldown-ms", 500), 0, 60000);
+        movementSetbackMaxAgeSeconds = clamp(cfg.getInt("movement.check.setback.max-age-seconds", 10), 1, 300);
+        movementSetbackMaxDistance = Math.max(1.0, Math.min(256.0, cfg.getDouble("movement.check.setback.max-distance", 16.0)));
         worldSnapshotRadius = clamp(cfg.getInt("movement.world.snapshot-radius", 2), 0, 4);
 
         hitboxesEnabled = cfg.getBoolean("checks.hitboxes.enabled", true);
@@ -496,4 +506,9 @@ public final class ConfigManager {
     public double getMovementDecay() { return movementDecay; }
     public double getMovementBufferLimit() { return movementBufferLimit; }
     public int getMovementAlertIntervalSeconds() { return movementAlertIntervalSeconds; }
+    public boolean isMovementSetbackEnabled() { return movementSetbackEnabled; }
+    public double getMovementSetbackBuffer() { return movementSetbackBuffer; }
+    public int getMovementSetbackCooldownMs() { return movementSetbackCooldownMs; }
+    public int getMovementSetbackMaxAgeSeconds() { return movementSetbackMaxAgeSeconds; }
+    public double getMovementSetbackMaxDistance() { return movementSetbackMaxDistance; }
 }
